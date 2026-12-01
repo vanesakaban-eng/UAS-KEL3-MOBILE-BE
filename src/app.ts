@@ -15,6 +15,7 @@ import UserRoutes from './web/routes/userRoutes';
 import CategoryRoutes from './web/routes/categoryRoutes';
 import settingsRoutes from './web/routes/settingRoutes';
 import featureUsageRoutes from './web/routes/featureUsageRoutes';
+import notificationRoutes from './web/routes/notificationRoutes';
 
 const app: Application = express();
 
@@ -43,6 +44,7 @@ app.get('/', (_req: Request, res: Response) => {
       dashboard: '/api/dashboard/web & /api/dashboard',
       ai: '/api/ai/analyze, /api/ai/pending, /api/ai/:id/verify',
       audit: '/api/audit-logs',
+      notifications: '/api/notifications',
     },
   });
 });
@@ -69,6 +71,7 @@ app.use('/api/users/web', UserRoutes);
 app.use('/api/categories/web', CategoryRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/feature-usage', featureUsageRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Register Modular Routers (Sesuai Diagram Skema Single Backend)
 app.use('/api/categories', categoryRoutes);

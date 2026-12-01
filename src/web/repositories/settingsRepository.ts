@@ -189,6 +189,30 @@ export const settingsRepository = {
 
   // 8. Ambil daftar perangkat aktif milik user dari tabel user_sessions
   findSessionsByUserId: async (userId: string | number, userAgent?: string) => {
+    const parsedCurrent = parseDeviceInfo(userAgent);
+
+    // Cek apakah sesi dengan user_agent yang sama sudah ada untuk user ini
+    const [existing]: any = await db.query(
+      `SELECT id FROM user_sessions
+       WHERE user_id = ? AND user_agent = ?
+       ORDER BY last_active DESC, id DESC
+       LIMIT 1`,
+      [userId, parsedCurrent.rawUa]
+    );
+
+    if (existing && existing.length > 0) {
+      await db.query(
+        `UPDATE user_sessions SET last_active = NOW() WHERE id = ?`,
+        [existing[0].id]
+      );
+    } else {
+      await db.query(
+        `INSERT INTO user_sessions (user_id, device, os, user_agent)
+         VALUES (?, ?, ?, ?)`,
+        [userId, parsedCurrent.device, parsedCurrent.os, parsedCurrent.rawUa]
+      );
+    }
+
     const [rows]: any = await db.query(
       `SELECT id, user_id, device, os, user_agent, last_active
        FROM user_sessions
@@ -197,31 +221,14 @@ export const settingsRepository = {
       [userId]
     );
 
-    const parsedCurrent = parseDeviceInfo(userAgent);
-
-    if (!rows || rows.length === 0) {
-      const [inserted]: any = await db.query(
-        `INSERT INTO user_sessions (user_id, device, os, user_agent)
-         VALUES (?, ?, ?, ?)`,
-        [userId, parsedCurrent.device, parsedCurrent.os, parsedCurrent.rawUa]
-      );
-
-      return [
-        {
-          id: inserted.insertId,
-          device: parsedCurrent.device,
-          os: parsedCurrent.os,
-          lastActive: 'Baru saja',
-          isCurrent: true,
-        },
-      ];
-    }
+    let currentAssigned = false;
 
     return rows.map((row: any, index: number) => {
-      const isCurrent =
-        (userAgent && row.user_agent === userAgent) ||
-        (!userAgent && index === 0) ||
-        (rows.length === 1 && index === 0);
+      const matchesUa = userAgent ? row.user_agent === userAgent : index === 0;
+      const isCurrent = !currentAssigned && matchesUa;
+      if (isCurrent) {
+        currentAssigned = true;
+      }
 
       return {
         id: row.id,

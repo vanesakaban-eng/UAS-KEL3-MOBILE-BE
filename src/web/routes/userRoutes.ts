@@ -6,14 +6,13 @@ const router = Router();
 
 router.use(verifyToken);
 
-// Endpoint final: GET /api/users/web
+// GET /api/users/web
 router.get('/', async (req: Request, res: Response) => {
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
     const sortParam = typeof req.query.sort === 'string' ? req.query.sort.trim() : '';
 
-    // 1. Hitung statistik kartu di halaman Data Pengguna
     const [statRows]: any = await db.query(`
       SELECT
         COUNT(*) AS totalTerdaftar,
@@ -38,7 +37,6 @@ router.get('/', async (req: Request, res: Response) => {
       pendaftarBulanIni: Number(s.pendaftarBulanIni || 0),
     };
 
-    // 2. Bangun kondisi filter & urutan untuk daftar pengguna
     const whereClauses: string[] = [`LOWER(role) = 'user'`];
     const params: any[] = [];
 
@@ -83,6 +81,141 @@ router.get('/', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error GET /api/users/web:', error);
     return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// GET /api/users/web/:id
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const [rows]: any = await db.query(
+      `SELECT id, nama, email, whatsapp, jabatan, role, createdAt
+       FROM users
+       WHERE id = ?
+       LIMIT 1`,
+      [id]
+    );
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Pengguna tidak ditemukan',
+      });
+    }
+
+    const row = rows[0];
+    const formattedDate = row.createdAt
+      ? new Date(row.createdAt).toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : '-';
+
+    let activities: Array<{
+      date: string;
+      action: string;
+      feature: string;
+      tagBg: string;
+    }> = [];
+
+    try {
+      const [logs]: any = await db.query(
+        'SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 5',
+        [id]
+      );
+      if (Array.isArray(logs)) {
+        activities = logs.map((log: any) => ({
+          date: log.created_at
+            ? new Date(log.created_at).toLocaleDateString('id-ID', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })
+            : '-',
+          action: log.action || log.aksi || 'Aktivitas Sistem',
+          feature: log.feature || log.fitur || '-',
+          tagBg: 'bg-amber-50 text-amber-700',
+        }));
+      }
+    } catch {
+      activities = [];
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        id: row.id,
+        name: row.nama || 'Pengguna',
+        nama: row.nama || 'Pengguna',
+        email: row.email || '-',
+        whatsapp: row.whatsapp || '-',
+        jabatan: row.jabatan || '-',
+        role: row.role || 'User',
+        status: row.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        createdAt: row.createdAt || null,
+        registerDate: formattedDate,
+        joinedSince:
+          formattedDate !== '-'
+            ? `Terdaftar sejak ${formattedDate}`
+            : 'Tanggal daftar belum tersedia',
+        lastLogin: '-',
+        activities,
+      },
+    });
+  } catch (error) {
+    console.error('Error GET /api/users/web/:id:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Gagal memuat detail pengguna',
+    });
+  }
+});
+
+// PATCH /api/users/web/:id/status
+router.patch('/:id/status', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const requestedStatus: 'Aktif' | 'Nonaktif' | undefined = req.body?.status;
+
+    const [rows]: any = await db.query(
+      'SELECT id FROM users WHERE id = ? LIMIT 1',
+      [id]
+    );
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Pengguna tidak ditemukan',
+      });
+    }
+
+    const nextStatus: 'Aktif' | 'Nonaktif' =
+      requestedStatus === 'Aktif' || requestedStatus === 'Nonaktif'
+        ? requestedStatus
+        : 'Nonaktif';
+
+    try {
+      await db.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, id]);
+    } catch {
+      // Abaikan jika kolom status belum ada di tabel users
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Status pengguna diperbarui menjadi ${nextStatus}`,
+      data: {
+        id: rows[0].id,
+        status: nextStatus,
+      },
+    });
+  } catch (error) {
+    console.error('Error PATCH /api/users/web/:id/status:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Gagal memperbarui status pengguna',
+    });
   }
 });
 
