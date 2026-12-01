@@ -8,7 +8,6 @@ import db from '../config/db';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 
 const jwtSecret = () => process.env.JWT_SECRET || 'uku_secret_key_2026';
-
 function monthStart(value: unknown): string | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}$/.test(value)) return null;
   const [year, month] = value.split('-').map(Number);
