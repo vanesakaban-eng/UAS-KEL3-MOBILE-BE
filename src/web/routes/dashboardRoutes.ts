@@ -12,14 +12,14 @@ const safeCountByMonth = async (
   hasMonthFilter: boolean
 ): Promise<number> => {
   if (!hasMonthFilter) {
-    const [[row]]: any = await db.query(`SELECT COUNT(*) AS total FROM ${table}`);
+    const { rows: [row] } = await db.query(`SELECT COUNT(*) AS total FROM ${table}`);
     return Number(row?.total || 0);
   }
 
-  for (const col of ['created_at', 'createdAt']) {
+  for (const col of ['created_at', '"createdAt"']) {
     try {
-      const [[row]]: any = await db.query(
-        `SELECT COUNT(*) AS total FROM ${table} WHERE DATE_FORMAT(${col}, '%Y-%m') = ?`,
+      const { rows: [row] } = await db.query(
+        `SELECT COUNT(*) AS total FROM ${table} WHERE TO_CHAR(${col}, 'YYYY-MM') = $1`,
         [monthParam]
       );
       return Number(row?.total || 0);
@@ -28,7 +28,7 @@ const safeCountByMonth = async (
     }
   }
 
-  const [[row]]: any = await db.query(`SELECT COUNT(*) AS total FROM ${table}`);
+  const { rows: [row] } = await db.query(`SELECT COUNT(*) AS total FROM ${table}`);
   return Number(row?.total || 0);
 };
 
@@ -38,12 +38,14 @@ router.get('/', async (req: Request, res: Response) => {
     const monthParam = String(req.query.month || '').trim();
     const hasMonthFilter = /^\d{4}-\d{2}$/.test(monthParam);
 
-    const [userCols]: any = await db.query(`SHOW COLUMNS FROM users`);
-    const colSet = new Set((userCols || []).map((c: any) => String(c.Field)));
-    const userDateCol = colSet.has('createdAt')
-      ? 'createdAt'
-      : colSet.has('created_at')
+    const { rows: userCols } = await db.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'`
+    );
+    const colSet = new Set((userCols || []).map((c: any) => String(c.column_name)));
+    const userDateCol = colSet.has('created_at')
       ? 'created_at'
+      : colSet.has('createdAt')
+      ? '"createdAt"'
       : null;
     const hasRoleCol = colSet.has('role');
     const roleClause = hasRoleCol ? `WHERE LOWER(role) = 'user'` : `WHERE 1=1`;
@@ -55,15 +57,15 @@ router.get('/', async (req: Request, res: Response) => {
 
     if (userDateCol) {
       const newExpr = hasMonthFilter
-        ? `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND DATE_FORMAT(${userDateCol}, '%Y-%m') = ? THEN 1 ELSE 0 END)`
-        : `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND ${userDateCol} >= DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END)`;
+        ? `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND TO_CHAR(${userDateCol}, 'YYYY-MM') = $1 THEN 1 ELSE 0 END)`
+        : `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND ${userDateCol} >= NOW() - INTERVAL '7 days' THEN 1 ELSE 0 END)`;
 
-      const [userStatRows]: any = await db.query(
+      const { rows: userStatRows } = await db.query(
         `
         SELECT
-          COUNT(*) AS totalPengguna,
-          COUNT(*) AS penggunaAktif,
-          ${newExpr} AS penggunaBaru
+          COUNT(*) AS "totalPengguna",
+          COUNT(*) AS "penggunaAktif",
+          ${newExpr} AS "penggunaBaru"
         FROM users
         ${roleClause}
         `,
@@ -75,11 +77,11 @@ router.get('/', async (req: Request, res: Response) => {
       penggunaAktif = Number(uStat.penggunaAktif || 0);
       penggunaBaru = Number(uStat.penggunaBaru || 0);
     } else {
-      const [userStatRows]: any = await db.query(
+      const { rows: userStatRows } = await db.query(
         `
         SELECT
-          COUNT(*) AS totalPengguna,
-          COUNT(*) AS penggunaAktif
+          COUNT(*) AS "totalPengguna",
+          COUNT(*) AS "penggunaAktif"
         FROM users
         ${roleClause}
         `
@@ -119,15 +121,13 @@ router.get('/', async (req: Request, res: Response) => {
         : [];
 
     // 4. Ambil pengguna terbaru (role user)
-    const selectFields = hasRoleCol
-      ? `id, nama, email${userDateCol ? `, ${userDateCol} AS createdAt` : ''}`
-      : `id, nama, email${userDateCol ? `, ${userDateCol} AS createdAt` : ''}`;
+    const selectFields = `id, nama, email${userDateCol ? `, ${userDateCol} AS "createdAt"` : ''}`;
 
     const orderClause = userDateCol
       ? `ORDER BY ${userDateCol} DESC, id DESC`
       : `ORDER BY id DESC`;
 
-    const [recentUserRows]: any = await db.query(
+    const { rows: recentUserRows } = await db.query(
       `
       SELECT ${selectFields}
       FROM users
@@ -169,32 +169,34 @@ router.get('/export', async (req: Request, res: Response) => {
     const monthParam = String(req.query.month || '').trim();
     const hasMonthFilter = /^\d{4}-\d{2}$/.test(monthParam);
 
-    const [userCols]: any = await db.query(`SHOW COLUMNS FROM users`);
-    const colSet = new Set((userCols || []).map((c: any) => String(c.Field)));
-    const userDateCol = colSet.has('createdAt')
-      ? 'createdAt'
-      : colSet.has('created_at')
+    const { rows: userCols } = await db.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'`
+    );
+    const colSet = new Set((userCols || []).map((c: any) => String(c.column_name)));
+    const userDateCol = colSet.has('created_at')
       ? 'created_at'
+      : colSet.has('createdAt')
+      ? '"createdAt"'
       : null;
     const hasRoleCol = colSet.has('role');
     const roleClause = hasRoleCol ? `WHERE LOWER(role) = 'user'` : `WHERE 1=1`;
 
     const userWhereMonth =
       hasMonthFilter && userDateCol
-        ? ` AND DATE_FORMAT(${userDateCol}, '%Y-%m') = ?`
+        ? ` AND TO_CHAR(${userDateCol}, 'YYYY-MM') = $1`
         : '';
     const monthParams = hasMonthFilter && userDateCol ? [monthParam] : [];
 
-    const [[userStat]]: any = await db.query(
+    const { rows: [userStat] } = await db.query(
       `
       SELECT
-        COUNT(*) AS totalPengguna,
-        COUNT(*) AS penggunaAktif,
+        COUNT(*) AS "totalPengguna",
+        COUNT(*) AS "penggunaAktif",
         ${
           userDateCol
-            ? `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND ${userDateCol} >= DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END)`
+            ? `SUM(CASE WHEN ${userDateCol} IS NOT NULL AND ${userDateCol} >= NOW() - INTERVAL '7 days' THEN 1 ELSE 0 END)`
             : `0`
-        } AS penggunaBaru
+        } AS "penggunaBaru"
       FROM users
       ${roleClause} ${userWhereMonth}
       `,
@@ -206,9 +208,9 @@ router.get('/export', async (req: Request, res: Response) => {
     const savingCount = await safeCountByMonth('mobile_savings', monthParam, hasMonthFilter);
     const totalAktivitas = txCount + budgetCount + savingCount;
 
-    const [usersList]: any = await db.query(
+    const { rows: usersList } = await db.query(
       `
-      SELECT id, nama, email${userDateCol ? `, ${userDateCol} AS createdAt` : ''}
+      SELECT id, nama, email${userDateCol ? `, ${userDateCol} AS "createdAt"` : ''}
       FROM users
       ${roleClause} ${userWhereMonth}
       ORDER BY id DESC

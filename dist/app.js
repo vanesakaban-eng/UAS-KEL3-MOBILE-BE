@@ -19,6 +19,7 @@ const userRoutes_2 = __importDefault(require("./web/routes/userRoutes"));
 const categoryRoutes_2 = __importDefault(require("./web/routes/categoryRoutes"));
 const settingRoutes_1 = __importDefault(require("./web/routes/settingRoutes"));
 const featureUsageRoutes_1 = __importDefault(require("./web/routes/featureUsageRoutes"));
+const notificationRoutes_1 = __importDefault(require("./web/routes/notificationRoutes"));
 const app = (0, express_1.default)();
 // Konfigurasi CORS agar Next.js Web Admin & Mobile dapat berkomunikasi dengan lancar
 app.use((0, cors_1.default)({
@@ -41,6 +42,7 @@ app.get('/', (_req, res) => {
             dashboard: '/api/dashboard/web & /api/dashboard',
             ai: '/api/ai/analyze, /api/ai/pending, /api/ai/:id/verify',
             audit: '/api/audit-logs',
+            notifications: '/api/notifications',
         },
     });
 });
@@ -66,6 +68,7 @@ app.use('/api/users/web', userRoutes_2.default);
 app.use('/api/categories/web', categoryRoutes_2.default);
 app.use('/api/settings', settingRoutes_1.default);
 app.use('/api/feature-usage', featureUsageRoutes_1.default);
+app.use('/api/notifications', notificationRoutes_1.default);
 // Register Modular Routers (Sesuai Diagram Skema Single Backend)
 app.use('/api/categories', categoryRoutes_1.default);
 app.use('/api/ai', aiRoutes_1.default);

@@ -1,20 +1,25 @@
 import path from 'node:path';
 import dotenv from 'dotenv';
-import mysql from 'mysql2/promise';
+import { Pool, types } from 'pg';
 
 dotenv.config({
-  path: process.env.ENV_FILE || path.resolve(__dirname, '../../.env'),
+  path: process.env.ENV_FILE || path.resolve(__dirname, '../../../.env'),
 });
 
-const db = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'db_uku',
-  port: Number(process.env.DB_PORT) || 3306,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
+// Parse BIGINT / INT8 (COUNT(*), BIGSERIAL ids) as JS number
+types.setTypeParser(20, (val: string) => parseInt(val, 10));
+// Keep DATE columns as YYYY-MM-DD strings to avoid local timezone shifts
+types.setTypeParser(1082, (val: string) => val);
+
+const connectionString = process.env.DATABASE_URL;
+
+const db = new Pool({
+  connectionString,
+  ssl:
+    connectionString?.includes('sslmode=require') || process.env.DB_SSL === 'true'
+      ? { rejectUnauthorized: false }
+      : undefined,
+  max: 10,
 });
 
 export default db;

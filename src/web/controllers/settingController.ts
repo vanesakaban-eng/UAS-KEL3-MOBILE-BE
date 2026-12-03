@@ -168,7 +168,7 @@ export const createAdmin = async (req: any, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error createAdmin:', error);
-    if (error?.code === 'ER_DUP_ENTRY') {
+    if (error?.code === '23505' || error?.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ success: false, message: 'Email sudah terdaftar' });
     }
     return res.status(500).json({ success: false, message: 'Gagal menambahkan admin baru' });

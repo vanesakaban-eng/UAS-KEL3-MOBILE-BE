@@ -3,13 +3,13 @@ import db from '../../mobile/config/db'; // sesuaikan path koneksi db ke db_uku
 
 export const getFeatureUsageStats = async (_req: Request, res: Response) => {
   try {
-    const [[expenseRow]]: any = await db.query(
+    const { rows: [expenseRow] } = await db.query(
       'SELECT COUNT(*) AS total FROM mobile_transactions'
     );
-    const [[budgetRow]]: any = await db.query(
+    const { rows: [budgetRow] } = await db.query(
       'SELECT COUNT(*) AS total FROM mobile_budgets'
     );
-    const [[savingRow]]: any = await db.query(
+    const { rows: [savingRow] } = await db.query(
       'SELECT COUNT(*) AS total FROM mobile_savings'
     );
 

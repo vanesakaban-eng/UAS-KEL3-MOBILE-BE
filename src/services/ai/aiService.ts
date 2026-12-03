@@ -1,4 +1,3 @@
-import { RowDataPacket } from 'mysql2';
 import db from '../../mobile/config/db';
 import { logAudit } from '../auditService';
 
@@ -182,10 +181,11 @@ export async function generateFinancialInsight(
   // 4. Validasi Output JSON
   const validatedData = validateAiJson(aiRawOutput);
 
-  // 5. Simpan Hasil AI ke Database MySQL
-  const [insertResult] = (await db.query(
+  // 5. Simpan Hasil AI ke Database PostgreSQL
+  const { rows: insertRows } = await db.query(
     `INSERT INTO ai_results (user_id, prompt_type, raw_input, sanitized_input, ai_output_json, verification_status)
-     VALUES (?, ?, ?, ?, ?, 'approved')`,
+     VALUES ($1, $2, $3, $4, $5::jsonb, 'approved')
+     RETURNING id`,
     [
       userId,
       promptType,
@@ -193,9 +193,9 @@ export async function generateFinancialInsight(
       sanitizedInput,
       JSON.stringify(validatedData),
     ],
-  )) as any[];
+  );
 
-  const aiResultId = insertResult.insertId;
+  const aiResultId = insertRows[0].id;
 
   // Catat Audit Log
   await logAudit({
@@ -270,14 +270,14 @@ export async function verifyAiResult(
   status: 'approved' | 'rejected',
   verificationNote?: string,
 ): Promise<boolean> {
-  const [updateResult] = (await db.query(
+  const updateResult = await db.query(
     `UPDATE ai_results
-     SET verification_status = ?, verified_by = ?, verification_note = ?, verified_at = NOW()
-     WHERE id = ?`,
+     SET verification_status = $1, verified_by = $2, verification_note = $3, verified_at = NOW()
+     WHERE id = $4`,
     [status, adminId, verificationNote || null, aiResultId],
-  )) as any[];
+  );
 
-  if (updateResult.affectedRows > 0) {
+  if ((updateResult.rowCount ?? 0) > 0) {
     await logAudit({
       userId: adminId,
       action: status === 'approved' ? 'AI_RESULT_APPROVED' : 'AI_RESULT_REJECTED',

@@ -51,9 +51,9 @@ const parseDeviceInfo = (userAgent) => {
 exports.settingsRepository = {
     // 1. Ambil data profil berdasarkan ID user yang login
     findProfileById: async (userId) => {
-        const [rows] = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
+        const { rows } = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
        FROM users
-       WHERE id = ?`, [userId]);
+       WHERE id = $1`, [userId]);
         const row = rows[0];
         if (!row)
             return null;
@@ -73,41 +73,41 @@ exports.settingsRepository = {
         const updates = [];
         const params = [];
         if (data.name !== undefined) {
-            updates.push('nama = ?');
             params.push(data.name);
+            updates.push(`nama = $${params.length}`);
         }
         if (data.phone !== undefined) {
-            updates.push('whatsapp = ?');
             params.push(data.phone);
+            updates.push(`whatsapp = $${params.length}`);
         }
         if (data.jabatan !== undefined) {
-            updates.push('jabatan = ?');
             params.push(data.jabatan || null);
+            updates.push(`jabatan = $${params.length}`);
         }
         if (updates.length > 0) {
             params.push(userId);
             await db_1.default.query(`UPDATE users
-         SET ${updates.join(', ')}
-         WHERE id = ?`, params);
+         SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $${params.length}`, params);
         }
         return await exports.settingsRepository.findProfileById(userId);
     },
     // 3. Ambil data user beserta password-nya (untuk verifikasi ganti sandi)
     findUserWithPasswordById: async (userId) => {
-        const [rows] = await db_1.default.query('SELECT id, password FROM users WHERE id = ?', [userId]);
+        const { rows } = await db_1.default.query('SELECT id, password FROM users WHERE id = $1', [userId]);
         return rows[0];
     },
     // 4. Update password baru ke database
     updatePasswordById: async (userId, hashedPassword) => {
-        await db_1.default.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, userId]);
+        await db_1.default.query('UPDATE users SET password = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [hashedPassword, userId]);
         return true;
     },
     // 5. Ambil daftar semua pengguna dengan role Admin (untuk tab Role & Akses)
     findAllAdmins: async () => {
-        const [rows] = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
+        const { rows } = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
        FROM users
-       WHERE role = ?
-       ORDER BY id ASC`, ['Admin']);
+       WHERE LOWER(role) = 'admin'
+       ORDER BY id ASC`);
         return rows.map((row) => ({
             ...row,
             name: row.name ?? '',
@@ -122,11 +122,11 @@ exports.settingsRepository = {
     updateAdminJabatanById: async (id, data) => {
         const jabatanValue = data.jabatan && data.jabatan.trim() ? data.jabatan.trim() : null;
         await db_1.default.query(`UPDATE users
-       SET jabatan = ?, role = 'Admin'
-       WHERE id = ? AND role = 'Admin'`, [jabatanValue, id]);
-        const [rows] = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
+       SET jabatan = $1, role = 'Admin', updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2 AND LOWER(role) = 'admin'`, [jabatanValue, id]);
+        const { rows } = await db_1.default.query(`SELECT id, nama AS name, email, whatsapp AS phone, jabatan, role
        FROM users
-       WHERE id = ? AND role = 'Admin'`, [id]);
+       WHERE id = $1 AND LOWER(role) = 'admin'`, [id]);
         const row = rows[0];
         if (!row)
             return null;
@@ -139,10 +139,11 @@ exports.settingsRepository = {
     // 7. Tambah admin baru ke tabel users dengan role otomatis 'Admin'
     createAdminUser: async (data) => {
         const jabatanValue = data.jabatan && data.jabatan.trim() ? data.jabatan.trim() : null;
-        const [result] = await db_1.default.query(`INSERT INTO users (nama, email, password, whatsapp, jabatan, role)
-       VALUES (?, ?, ?, '', ?, 'Admin')`, [data.name, data.email, data.password, jabatanValue]);
+        const { rows } = await db_1.default.query(`INSERT INTO users (nama, email, password, whatsapp, jabatan, role)
+       VALUES ($1, $2, $3, '', $4, 'Admin')
+       RETURNING id`, [data.name, data.email, data.password, jabatanValue]);
         return {
-            id: result.insertId,
+            id: rows[0].id,
             name: data.name,
             email: data.email,
             jabatan: jabatanValue,
@@ -151,28 +152,30 @@ exports.settingsRepository = {
     },
     // 8. Ambil daftar perangkat aktif milik user dari tabel user_sessions
     findSessionsByUserId: async (userId, userAgent) => {
-        const [rows] = await db_1.default.query(`SELECT id, user_id, device, os, user_agent, last_active
-       FROM user_sessions
-       WHERE user_id = ?
-       ORDER BY last_active DESC, id DESC`, [userId]);
         const parsedCurrent = parseDeviceInfo(userAgent);
-        if (!rows || rows.length === 0) {
-            const [inserted] = await db_1.default.query(`INSERT INTO user_sessions (user_id, device, os, user_agent)
-         VALUES (?, ?, ?, ?)`, [userId, parsedCurrent.device, parsedCurrent.os, parsedCurrent.rawUa]);
-            return [
-                {
-                    id: inserted.insertId,
-                    device: parsedCurrent.device,
-                    os: parsedCurrent.os,
-                    lastActive: 'Baru saja',
-                    isCurrent: true,
-                },
-            ];
+        // Cek apakah sesi dengan user_agent yang sama sudah ada untuk user ini
+        const { rows: existing } = await db_1.default.query(`SELECT id FROM user_sessions
+       WHERE user_id = $1 AND user_agent = $2
+       ORDER BY last_active DESC, id DESC
+       LIMIT 1`, [userId, parsedCurrent.rawUa]);
+        if (existing && existing.length > 0) {
+            await db_1.default.query(`UPDATE user_sessions SET last_active = NOW() WHERE id = $1`, [existing[0].id]);
         }
+        else {
+            await db_1.default.query(`INSERT INTO user_sessions (user_id, device, os, user_agent)
+         VALUES ($1, $2, $3, $4)`, [userId, parsedCurrent.device, parsedCurrent.os, parsedCurrent.rawUa]);
+        }
+        const { rows } = await db_1.default.query(`SELECT id, user_id, device, os, user_agent, last_active
+       FROM user_sessions
+       WHERE user_id = $1
+       ORDER BY last_active DESC, id DESC`, [userId]);
+        let currentAssigned = false;
         return rows.map((row, index) => {
-            const isCurrent = (userAgent && row.user_agent === userAgent) ||
-                (!userAgent && index === 0) ||
-                (rows.length === 1 && index === 0);
+            const matchesUa = userAgent ? row.user_agent === userAgent : index === 0;
+            const isCurrent = !currentAssigned && matchesUa;
+            if (isCurrent) {
+                currentAssigned = true;
+            }
             return {
                 id: row.id,
                 device: row.device || 'Perangkat Aktif',
@@ -184,22 +187,22 @@ exports.settingsRepository = {
     },
     // 9. Akhiri satu sesi perangkat berdasarkan ID & user_id
     deleteSessionById: async (userId, sessionId) => {
-        const [result] = await db_1.default.query(`DELETE FROM user_sessions
-       WHERE id = ? AND user_id = ?`, [sessionId, userId]);
+        const result = await db_1.default.query(`DELETE FROM user_sessions
+       WHERE id = $1 AND user_id = $2`, [sessionId, userId]);
         return {
             userId,
             sessionId,
-            affectedRows: result?.affectedRows ?? 0,
+            affectedRows: result.rowCount ?? 0,
             terminated: true,
         };
     },
     // 10. Akhiri seluruh sesi milik user
     deleteAllSessionsByUserId: async (userId) => {
-        const [result] = await db_1.default.query(`DELETE FROM user_sessions
-       WHERE user_id = ?`, [userId]);
+        const result = await db_1.default.query(`DELETE FROM user_sessions
+       WHERE user_id = $1`, [userId]);
         return {
             userId,
-            affectedRows: result?.affectedRows ?? 0,
+            affectedRows: result.rowCount ?? 0,
             terminatedAll: true,
         };
     },

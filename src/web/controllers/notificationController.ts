@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import db from '../../mobile/config/db';
-import { RowDataPacket } from 'mysql2';
 
 const formatRelativeTime = (dateValue: any): string => {
   if (!dateValue) return 'Baru saja';
@@ -21,7 +20,7 @@ const formatRelativeTime = (dateValue: any): string => {
 
 export const getRealtimeNotifications = async (_req: Request, res: Response): Promise<void> => {
   try {
-    const [recentUsers] = await db.query<RowDataPacket[]>(
+    const { rows: recentUsers } = await db.query(
       `SELECT id, nama, email, created_at
        FROM users
        ORDER BY created_at DESC

@@ -5,6 +5,6 @@ const featureUsageController_1 = require("../controllers/featureUsageController"
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const router = (0, express_1.Router)();
 router.use(authMiddleware_1.verifyToken);
-// Endpoint yang akan diakses oleh frontend Next.js
-router.get('/feature-usage', featureUsageController_1.getFeatureUsageStats);
+// Menjadi GET /api/feature-usage karena sudah di-mount di app.use('/api/feature-usage', featureUsageRoutes)
+router.get('/', featureUsageController_1.getFeatureUsageStats);
 exports.default = router;

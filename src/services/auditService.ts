@@ -25,7 +25,7 @@ export async function logAudit(params: AuditLogParams): Promise<void> {
 
     await db.query(
       `INSERT INTO audit_logs (user_id, action, resource, resource_id, details, ip_address)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6)`,
       [
         params.userId || null,
         params.action,

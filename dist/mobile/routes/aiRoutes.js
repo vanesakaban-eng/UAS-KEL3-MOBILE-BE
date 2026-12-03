@@ -45,9 +45,9 @@ router.post('/analyze', authMiddleware_1.requireAuth, async (req, res) => {
 router.get('/history', authMiddleware_1.requireAuth, async (req, res) => {
     const authReq = req;
     try {
-        const [rows] = await db_1.default.query(`SELECT id, prompt_type, raw_input, ai_output_json, verification_status, verification_note, created_at, verified_at
+        const { rows } = await db_1.default.query(`SELECT id, prompt_type, raw_input, ai_output_json, verification_status, verification_note, created_at, verified_at
        FROM ai_results
-       WHERE user_id = ?
+       WHERE user_id = $1
        ORDER BY id DESC
        LIMIT 20`, [authReq.userId]);
         const history = rows.map((r) => ({
@@ -72,8 +72,8 @@ router.get('/history', authMiddleware_1.requireAuth, async (req, res) => {
  */
 router.get('/pending', authMiddleware_1.requireAuth, (0, authMiddleware_1.requireRole)('admin'), async (_req, res) => {
     try {
-        const [rows] = await db_1.default.query(`
-      SELECT a.id, a.user_id, u.nama as userName, u.email as userEmail,
+        const { rows } = await db_1.default.query(`
+      SELECT a.id, a.user_id, u.nama AS "userName", u.email AS "userEmail",
              a.prompt_type, a.raw_input, a.sanitized_input, a.ai_output_json,
              a.verification_status, a.created_at
       FROM ai_results a

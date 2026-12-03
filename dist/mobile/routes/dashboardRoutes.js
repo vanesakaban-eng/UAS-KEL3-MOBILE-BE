@@ -31,18 +31,18 @@ router.get('/', authMiddleware_1.requireAuth, async (req, res) => {
     try {
         const now = new Date();
         const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-        const [budgetRows] = await db_1.default.query('SELECT amount FROM mobile_budgets WHERE user_id = ? AND month_start = ? LIMIT 1', [userId, monthStart]);
+        const { rows: budgetRows } = await db_1.default.query('SELECT amount FROM mobile_budgets WHERE user_id = $1 AND month_start = $2 LIMIT 1', [userId, monthStart]);
         const budget = Number(budgetRows[0]?.amount ?? 0);
-        const [expenseRows] = await db_1.default.query(`SELECT COALESCE(SUM(amount), 0) AS total
+        const { rows: expenseRows } = await db_1.default.query(`SELECT COALESCE(SUM(amount), 0) AS total
        FROM mobile_transactions
-       WHERE user_id = ? AND transaction_type = 'expense'
-         AND transaction_date >= ? AND transaction_date < DATE_ADD(?, INTERVAL 1 MONTH)`, [userId, monthStart, monthStart]);
+       WHERE user_id = $1 AND transaction_type = 'expense'
+         AND transaction_date >= $2 AND transaction_date < ($2::date + INTERVAL '1 month')`, [userId, monthStart]);
         const expense = Number(expenseRows[0]?.total ?? 0);
-        const [savingsRows] = await db_1.default.query('SELECT COALESCE(SUM(current_amount), 0) AS total FROM mobile_savings WHERE user_id = ?', [userId]);
+        const { rows: savingsRows } = await db_1.default.query('SELECT COALESCE(SUM(current_amount), 0) AS total FROM mobile_savings WHERE user_id = $1', [userId]);
         const savings = Number(savingsRows[0]?.total ?? 0);
-        const [recentRows] = await db_1.default.query(`SELECT id, saving_id, transaction_type, category, amount, transaction_date, location, purpose, method
+        const { rows: recentRows } = await db_1.default.query(`SELECT id, saving_id, transaction_type, category, amount, transaction_date, location, purpose, method
        FROM mobile_transactions
-       WHERE user_id = ?
+       WHERE user_id = $1
        ORDER BY transaction_date DESC, id DESC
        LIMIT 5`, [userId]);
         res.json({

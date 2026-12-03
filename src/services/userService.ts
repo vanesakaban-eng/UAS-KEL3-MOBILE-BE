@@ -1,4 +1,3 @@
-import { RowDataPacket } from 'mysql2';
 import db from '../mobile/config/db';
 import { logAudit } from './auditService';
 
@@ -11,9 +10,9 @@ export interface UserSummary {
   created_at: string;
 }
 
-export async function listAllUsers(adminId: number): Promise<UserSummary[]> {
-  const [rows] = await db.query<RowDataPacket[]>(
-    'SELECT id, nama, email, whatsapp, role, COALESCE(createdAt, NOW()) as created_at FROM users ORDER BY id DESC',
+export async function listAllUsers(_adminId: number): Promise<UserSummary[]> {
+  const { rows } = await db.query(
+    'SELECT id, nama, email, whatsapp, role, COALESCE(created_at, NOW()) AS created_at FROM users ORDER BY id DESC',
   );
 
   return rows.map((r) => ({
@@ -27,8 +26,8 @@ export async function listAllUsers(adminId: number): Promise<UserSummary[]> {
 }
 
 export async function getUserById(userId: number): Promise<UserSummary | null> {
-  const [rows] = await db.query<RowDataPacket[]>(
-    'SELECT id, nama, email, whatsapp, role, COALESCE(createdAt, NOW()) as created_at FROM users WHERE id = ? LIMIT 1',
+  const { rows } = await db.query(
+    'SELECT id, nama, email, whatsapp, role, COALESCE(created_at, NOW()) AS created_at FROM users WHERE id = $1 LIMIT 1',
     [userId],
   );
 
@@ -50,9 +49,12 @@ export async function updateUserRole(
   newRole: 'admin' | 'user',
 ): Promise<boolean> {
   const roleValue = newRole === 'admin' ? 'Admin' : 'User';
-  const [res] = (await db.query('UPDATE users SET role = ? WHERE id = ?', [roleValue, targetUserId])) as any[];
+  const res = await db.query('UPDATE users SET role = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
+    roleValue,
+    targetUserId,
+  ]);
 
-  if (res.affectedRows > 0) {
+  if ((res.rowCount ?? 0) > 0) {
     await logAudit({
       userId: adminId,
       action: 'UPDATE_USER_ROLE',

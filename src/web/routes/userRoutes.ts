@@ -13,18 +13,18 @@ router.get('/', async (req: Request, res: Response) => {
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
     const sortParam = typeof req.query.sort === 'string' ? req.query.sort.trim() : '';
 
-    const [statRows]: any = await db.query(`
+    const { rows: statRows } = await db.query(`
       SELECT
-        COUNT(*) AS totalTerdaftar,
-        COUNT(*) AS penggunaAktif,
-        0 AS penggunaNonaktif,
+        COUNT(*) AS "totalTerdaftar",
+        COUNT(*) AS "penggunaAktif",
+        0 AS "penggunaNonaktif",
         SUM(
           CASE
-            WHEN YEAR(createdAt) = YEAR(CURDATE())
-             AND MONTH(createdAt) = MONTH(CURDATE())
+            WHEN EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+             AND EXTRACT(MONTH FROM created_at) = EXTRACT(MONTH FROM CURRENT_DATE)
             THEN 1 ELSE 0
           END
-        ) AS pendaftarBulanIni
+        ) AS "pendaftarBulanIni"
       FROM users
       WHERE LOWER(role) = 'user'
     `);
@@ -41,9 +41,9 @@ router.get('/', async (req: Request, res: Response) => {
     const params: any[] = [];
 
     if (search) {
-      whereClauses.push('(nama LIKE ? OR email LIKE ?)');
       const keyword = `%${search}%`;
       params.push(keyword, keyword);
+      whereClauses.push(`(nama ILIKE $${params.length - 1} OR email ILIKE $${params.length})`);
     }
 
     if (statusFilter.toLowerCase() === 'nonaktif') {
@@ -52,11 +52,11 @@ router.get('/', async (req: Request, res: Response) => {
 
     const orderBy =
       sortParam === 'oldest' || sortParam === 'asc'
-        ? 'createdAt ASC, id ASC'
-        : 'createdAt DESC, id DESC';
+        ? 'created_at ASC, id ASC'
+        : 'created_at DESC, id DESC';
 
-    const [userRows]: any = await db.query(
-      `SELECT id, nama, email, whatsapp, jabatan, role, createdAt
+    const { rows: userRows } = await db.query(
+      `SELECT id, nama, email, whatsapp, jabatan, role, created_at AS "createdAt"
        FROM users
        WHERE ${whereClauses.join(' AND ')}
        ORDER BY ${orderBy}`,
@@ -89,10 +89,10 @@ router.get('/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
-    const [rows]: any = await db.query(
-      `SELECT id, nama, email, whatsapp, jabatan, role, createdAt
+    const { rows } = await db.query(
+      `SELECT id, nama, email, whatsapp, jabatan, role, status, created_at AS "createdAt"
        FROM users
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1`,
       [id]
     );
@@ -121,8 +121,8 @@ router.get('/:id', async (req: Request, res: Response) => {
     }> = [];
 
     try {
-      const [logs]: any = await db.query(
-        'SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 5',
+      const { rows: logs } = await db.query(
+        'SELECT * FROM audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5',
         [id]
       );
       if (Array.isArray(logs)) {
@@ -179,8 +179,8 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
     const { id } = req.params;
     const requestedStatus: 'Aktif' | 'Nonaktif' | undefined = req.body?.status;
 
-    const [rows]: any = await db.query(
-      'SELECT id FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id FROM users WHERE id = $1 LIMIT 1',
       [id]
     );
 
@@ -197,7 +197,10 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
         : 'Nonaktif';
 
     try {
-      await db.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, id]);
+      await db.query('UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
+        nextStatus,
+        id,
+      ]);
     } catch {
       // Abaikan jika kolom status belum ada di tabel users
     }

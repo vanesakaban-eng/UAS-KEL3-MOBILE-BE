@@ -2,12 +2,12 @@ import bcrypt from 'bcryptjs';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import nodemailer from 'nodemailer';
 import db from '../config/db';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 
 const jwtSecret = () => process.env.JWT_SECRET || 'uku_secret_key_2026';
+
 function monthStart(value: unknown): string | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}$/.test(value)) return null;
   const [year, month] = value.split('-').map(Number);
@@ -23,7 +23,7 @@ function dateValue(value: unknown): string | null {
     : value;
 }
 
-function userResponse(user: RowDataPacket) {
+function userResponse(user: Record<string, any>) {
   return {
     id: user.id,
     name: user.nama,
@@ -53,8 +53,8 @@ export async function register(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const [existing] = await db.query<RowDataPacket[]>(
-      'SELECT id FROM users WHERE email = ? LIMIT 1',
+    const { rows: existing } = await db.query(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
       [email.trim()],
     );
     if (existing.length) {
@@ -62,9 +62,9 @@ export async function register(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const [recent] = await db.query<RowDataPacket[]>(
+    const { rows: recent } = await db.query(
       `SELECT email FROM mobile_pending_registrations
-       WHERE email = ? AND created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)`,
+       WHERE email = $1 AND created_at > NOW() - INTERVAL '60 seconds'`,
       [email.trim()],
     );
     if (recent.length > 0) {
@@ -78,10 +78,15 @@ export async function register(req: Request, res: Response): Promise<void> {
     await db.query(
       `INSERT INTO mobile_pending_registrations
        (email, nama, whatsapp, password_hash, code_hash, expires_at, attempts)
-       VALUES (?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE), 0)
-       ON DUPLICATE KEY UPDATE nama = VALUES(nama), whatsapp = VALUES(whatsapp),
-         password_hash = VALUES(password_hash), code_hash = VALUES(code_hash),
-         expires_at = VALUES(expires_at), attempts = 0, created_at = CURRENT_TIMESTAMP`,
+       VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '10 minutes', 0)
+       ON CONFLICT (email) DO UPDATE SET
+         nama = EXCLUDED.nama,
+         whatsapp = EXCLUDED.whatsapp,
+         password_hash = EXCLUDED.password_hash,
+         code_hash = EXCLUDED.code_hash,
+         expires_at = EXCLUDED.expires_at,
+         attempts = 0,
+         created_at = CURRENT_TIMESTAMP`,
       [email.trim(), nama.trim(), whatsapp.trim(), passwordHash, codeHash],
     );
 
@@ -100,7 +105,7 @@ export async function register(req: Request, res: Response): Promise<void> {
         text: `Kode verifikasi email Anda: ${code}. Kode berlaku selama 10 menit.`,
       });
     } catch (error) {
-      await db.query('DELETE FROM mobile_pending_registrations WHERE email = ?', [email.trim()]);
+      await db.query('DELETE FROM mobile_pending_registrations WHERE email = $1', [email.trim()]);
       throw error;
     }
 
@@ -121,14 +126,14 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, nama, email, whatsapp, password, role FROM users WHERE email = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, nama, email, whatsapp, password, role FROM users WHERE email = $1 LIMIT 1',
       [email.trim()],
     );
     const user = rows[0];
     if (!user) {
-      const [pending] = await db.query<RowDataPacket[]>(
-        'SELECT password_hash FROM mobile_pending_registrations WHERE email = ? LIMIT 1',
+      const { rows: pending } = await db.query(
+        'SELECT password_hash FROM mobile_pending_registrations WHERE email = $1 LIMIT 1',
         [email.trim()],
       );
       if (pending[0] && await bcrypt.compare(password, pending[0].password_hash)) {
@@ -164,20 +169,20 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   let transactionStarted = false;
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
     transactionStarted = true;
-    const [rows] = await connection.query<RowDataPacket[]>(
+    const { rows } = await connection.query(
       `SELECT email, nama, whatsapp, password_hash, code_hash, expires_at, attempts
-       FROM mobile_pending_registrations WHERE email = ? FOR UPDATE`,
+       FROM mobile_pending_registrations WHERE email = $1 FOR UPDATE`,
       [email.trim()],
     );
     const pending = rows[0];
     if (!pending || new Date(pending.expires_at).getTime() <= Date.now() ||
         Number(pending.attempts) >= 5) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       transactionStarted = false;
       res.status(400).json({ message: 'Kode verifikasi tidak valid atau kedaluwarsa.' });
       return;
@@ -187,32 +192,33 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
     const savedHash = Buffer.from(pending.code_hash, 'hex');
     if (receivedHash.length !== savedHash.length || !timingSafeEqual(receivedHash, savedHash)) {
       await connection.query(
-        'UPDATE mobile_pending_registrations SET attempts = attempts + 1 WHERE email = ?',
+        'UPDATE mobile_pending_registrations SET attempts = attempts + 1 WHERE email = $1',
         [email.trim()],
       );
-      await connection.commit();
+      await connection.query('COMMIT');
       transactionStarted = false;
       res.status(400).json({ message: 'Kode verifikasi tidak valid atau kedaluwarsa.' });
       return;
     }
 
-    const [result] = await connection.query<ResultSetHeader>(
-      'INSERT INTO users (nama, email, whatsapp, password, role) VALUES (?, ?, ?, ?, ?)',
+    const { rows: insertedRows } = await connection.query(
+      'INSERT INTO users (nama, email, whatsapp, password, role) VALUES ($1, $2, $3, $4, $5) RETURNING id',
       [pending.nama, pending.email, pending.whatsapp, pending.password_hash, 'User'],
     );
     await connection.query(
-      'DELETE FROM mobile_pending_registrations WHERE email = ?',
+      'DELETE FROM mobile_pending_registrations WHERE email = $1',
       [email.trim()],
     );
-    await connection.commit();
+    await connection.query('COMMIT');
     transactionStarted = false;
     res.json({
       message: 'Email berhasil diverifikasi. Silakan login.',
-      user: { id: result.insertId, name: pending.nama, email: pending.email },
+      user: { id: insertedRows[0].id, name: pending.nama, email: pending.email },
     });
   } catch (error) {
-    if (transactionStarted) await connection.rollback();
-    if ((error as { code?: string }).code === 'ER_DUP_ENTRY') {
+    if (transactionStarted) await connection.query('ROLLBACK');
+    const errCode = (error as { code?: string }).code;
+    if (errCode === '23505' || errCode === 'ER_DUP_ENTRY') {
       res.status(409).json({ message: 'Email sudah terdaftar.' });
       return;
     }
@@ -224,8 +230,8 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
 
 export async function getProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, nama, email, whatsapp, role FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, nama, email, whatsapp, role FROM users WHERE id = $1 LIMIT 1',
       [req.userId],
     );
     if (!rows[0]) {
@@ -253,12 +259,12 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response): P
     if (typeof password === 'string' && password.length > 0) {
       const passwordHash = await bcrypt.hash(password, 10);
       await db.query(
-        'UPDATE users SET nama = ?, email = ?, whatsapp = ?, password = ? WHERE id = ?',
+        'UPDATE users SET nama = $1, email = $2, whatsapp = $3, password = $4, updated_at = CURRENT_TIMESTAMP WHERE id = $5',
         [nama.trim(), email.trim(), whatsapp.trim(), passwordHash, req.userId],
       );
     } else {
       await db.query(
-        'UPDATE users SET nama = ?, email = ?, whatsapp = ? WHERE id = ?',
+        'UPDATE users SET nama = $1, email = $2, whatsapp = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
         [nama.trim(), email.trim(), whatsapp.trim(), req.userId],
       );
     }
@@ -271,8 +277,8 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response): P
 export async function getBudget(req: AuthenticatedRequest, res: Response): Promise<void> {
   const month = monthStart(req.query.month) ?? monthStart(new Date().toISOString().slice(0, 7))!;
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT amount FROM mobile_budgets WHERE user_id = ? AND month_start = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT amount FROM mobile_budgets WHERE user_id = $1 AND month_start = $2 LIMIT 1',
       [req.userId, month],
     );
     res.json({ month: month.slice(0, 7), amount: rows[0] ? Number(rows[0].amount) : 0 });
@@ -290,8 +296,10 @@ export async function saveBudget(req: AuthenticatedRequest, res: Response): Prom
   }
   try {
     await db.query(
-      `INSERT INTO mobile_budgets (user_id, month_start, amount) VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
+      `INSERT INTO mobile_budgets (user_id, month_start, amount) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, month_start) DO UPDATE SET
+         amount = EXCLUDED.amount,
+         updated_at = CURRENT_TIMESTAMP`,
       [req.userId, month, amount],
     );
     res.json({ message: 'Budget berhasil disimpan.', month: month.slice(0, 7), amount });
@@ -306,22 +314,23 @@ export async function listTransactions(req: AuthenticatedRequest, res: Response)
     res.status(400).json({ message: 'Format bulan harus YYYY-MM.' });
     return;
   }
-  const filters = ['user_id = ?'];
+  const filters: string[] = ['user_id = $1'];
   const values: unknown[] = [req.userId];
   if (month) {
-    filters.push('transaction_date >= ?', 'transaction_date < DATE_ADD(?, INTERVAL 1 MONTH)');
-    values.push(month, month);
+    values.push(month);
+    const idx = values.length;
+    filters.push(`transaction_date >= $${idx}`, `transaction_date < ($${idx}::date + INTERVAL '1 month')`);
   }
   if (typeof req.query.type === 'string') {
-    filters.push('transaction_type = ?');
     values.push(req.query.type);
+    filters.push(`transaction_type = $${values.length}`);
   }
   if (typeof req.query.category === 'string') {
-    filters.push('category = ?');
     values.push(req.query.category);
+    filters.push(`category = $${values.length}`);
   }
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
+    const { rows } = await db.query(
       `SELECT id, saving_id, transaction_type, category, amount, transaction_date,
               location, purpose, method FROM mobile_transactions
        WHERE ${filters.join(' AND ')} ORDER BY transaction_date DESC, id DESC`,
@@ -358,13 +367,13 @@ export async function createTransaction(req: AuthenticatedRequest, res: Response
     return;
   }
   try {
-    const [result] = await db.query<ResultSetHeader>(
+    const { rows } = await db.query(
       `INSERT INTO mobile_transactions
        (user_id, transaction_type, category, amount, transaction_date, location, purpose, method)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [req.userId, type, category.trim(), amount, date, location.trim(), purpose.trim(), method.trim()],
     );
-    res.status(201).json({ message: 'Transaksi berhasil dicatat.', id: result.insertId });
+    res.status(201).json({ message: 'Transaksi berhasil dicatat.', id: rows[0].id });
   } catch {
     res.status(500).json({ message: 'Transaksi gagal disimpan.' });
   }
@@ -372,9 +381,9 @@ export async function createTransaction(req: AuthenticatedRequest, res: Response
 
 export async function listSavings(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
+    const { rows } = await db.query(
       `SELECT id, name, target_amount, current_amount, note, category
-       FROM mobile_savings WHERE user_id = ? ORDER BY created_at DESC, id DESC`,
+       FROM mobile_savings WHERE user_id = $1 ORDER BY created_at DESC, id DESC`,
       [req.userId],
     );
     res.json({ savings: rows.map((row) => ({
@@ -399,12 +408,12 @@ export async function createSaving(req: AuthenticatedRequest, res: Response): Pr
     return;
   }
   try {
-    const [result] = await db.query<ResultSetHeader>(
+    const { rows } = await db.query(
       `INSERT INTO mobile_savings (user_id, name, target_amount, note, category)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [req.userId, name.trim(), target, note.trim(), category.trim()],
     );
-    res.status(201).json({ message: 'Target tabungan berhasil dibuat.', id: result.insertId });
+    res.status(201).json({ message: 'Target tabungan berhasil dibuat.', id: rows[0].id });
   } catch {
     res.status(500).json({ message: 'Target tabungan gagal dibuat.' });
   }
@@ -419,32 +428,32 @@ export async function addSavingDeposit(req: AuthenticatedRequest, res: Response)
     return;
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   try {
-    await connection.beginTransaction();
-    const [rows] = await connection.query<RowDataPacket[]>(
-      'SELECT name, category FROM mobile_savings WHERE id = ? AND user_id = ? FOR UPDATE',
+    await connection.query('BEGIN');
+    const { rows } = await connection.query(
+      'SELECT name, category FROM mobile_savings WHERE id = $1 AND user_id = $2 FOR UPDATE',
       [savingId, req.userId],
     );
     if (!rows[0]) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       res.status(404).json({ message: 'Target tabungan tidak ditemukan.' });
       return;
     }
     await connection.query(
-      'UPDATE mobile_savings SET current_amount = current_amount + ? WHERE id = ? AND user_id = ?',
+      'UPDATE mobile_savings SET current_amount = current_amount + $1 WHERE id = $2 AND user_id = $3',
       [amount, savingId, req.userId],
     );
     await connection.query(
       `INSERT INTO mobile_transactions
        (user_id, saving_id, transaction_type, category, amount, transaction_date, purpose, method)
-       VALUES (?, ?, 'saving', ?, ?, ?, ?, '')`,
+       VALUES ($1, $2, 'saving', $3, $4, $5, $6, '')`,
       [req.userId, savingId, rows[0].category, amount, date, `Setoran tabungan · ${rows[0].name}`],
     );
-    await connection.commit();
+    await connection.query('COMMIT');
     res.status(201).json({ message: 'Setoran berhasil ditambahkan.' });
   } catch {
-    await connection.rollback();
+    await connection.query('ROLLBACK');
     res.status(500).json({ message: 'Setoran gagal disimpan.' });
   } finally {
     connection.release();
@@ -454,31 +463,35 @@ export async function addSavingDeposit(req: AuthenticatedRequest, res: Response)
 export async function getDashboard(req: AuthenticatedRequest, res: Response): Promise<void> {
   const month = monthStart(req.query.month) ?? monthStart(new Date().toISOString().slice(0, 7))!;
   try {
-    const [[budgetRows], [totalRows], [categoryRows], [dailyRows]] = await Promise.all([
-      db.query<RowDataPacket[]>(
-        'SELECT amount FROM mobile_budgets WHERE user_id = ? AND month_start = ? LIMIT 1',
+    const [budgetRes, totalRes, categoryRes, dailyRes] = await Promise.all([
+      db.query(
+        'SELECT amount FROM mobile_budgets WHERE user_id = $1 AND month_start = $2 LIMIT 1',
         [req.userId, month],
       ),
-      db.query<RowDataPacket[]>(
+      db.query(
         `SELECT transaction_type, SUM(amount) AS total FROM mobile_transactions
-         WHERE user_id = ? AND transaction_date >= ? AND transaction_date < DATE_ADD(?, INTERVAL 1 MONTH)
+         WHERE user_id = $1 AND transaction_date >= $2 AND transaction_date < ($2::date + INTERVAL '1 month')
          GROUP BY transaction_type`,
-        [req.userId, month, month],
+        [req.userId, month],
       ),
-      db.query<RowDataPacket[]>(
+      db.query(
         `SELECT category, SUM(amount) AS total FROM mobile_transactions
-         WHERE user_id = ? AND transaction_type = 'expense' AND transaction_date >= ?
-         AND transaction_date < DATE_ADD(?, INTERVAL 1 MONTH) GROUP BY category`,
-        [req.userId, month, month],
+         WHERE user_id = $1 AND transaction_type = 'expense' AND transaction_date >= $2
+         AND transaction_date < ($2::date + INTERVAL '1 month') GROUP BY category`,
+        [req.userId, month],
       ),
-      db.query<RowDataPacket[]>(
-        `SELECT DAY(transaction_date) AS day, SUM(amount) AS total FROM mobile_transactions
-         WHERE user_id = ? AND transaction_type = 'expense' AND transaction_date >= ?
-         AND transaction_date < DATE_ADD(?, INTERVAL 1 MONTH) GROUP BY DAY(transaction_date)`,
-        [req.userId, month, month],
+      db.query(
+        `SELECT EXTRACT(DAY FROM transaction_date)::int AS day, SUM(amount) AS total FROM mobile_transactions
+         WHERE user_id = $1 AND transaction_type = 'expense' AND transaction_date >= $2
+         AND transaction_date < ($2::date + INTERVAL '1 month') GROUP BY EXTRACT(DAY FROM transaction_date)::int`,
+        [req.userId, month],
       ),
     ]);
-      const sum = (type: string) => Number(totalRows.find((row) => row.transaction_type === type)?.total ?? 0);
+    const budgetRows = budgetRes.rows;
+    const totalRows = totalRes.rows;
+    const categoryRows = categoryRes.rows;
+    const dailyRows = dailyRes.rows;
+    const sum = (type: string) => Number(totalRows.find((row) => row.transaction_type === type)?.total ?? 0);
     const budget = Number(budgetRows[0]?.amount ?? 0);
     const expense = sum('expense');
     res.json({
@@ -512,8 +525,8 @@ export async function requestPasswordReset(
   }
 
   try {
-    const [users] = await db.query<RowDataPacket[]>(
-      'SELECT id, email FROM users WHERE email = ? LIMIT 1',
+    const { rows: users } = await db.query(
+      'SELECT id, email FROM users WHERE email = $1 LIMIT 1',
       [email.trim()],
     );
     if (users.length === 0) {
@@ -522,9 +535,9 @@ export async function requestPasswordReset(
     }
 
     const user = users[0];
-    const [recentRequests] = await db.query<RowDataPacket[]>(
+    const { rows: recentRequests } = await db.query(
       `SELECT user_id FROM mobile_password_resets
-       WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)`,
+       WHERE user_id = $1 AND created_at > NOW() - INTERVAL '60 seconds'`,
       [user.id],
     );
     if (recentRequests.length > 0) {
@@ -536,9 +549,12 @@ export async function requestPasswordReset(
     const codeHash = createHash('sha256').update(code).digest('hex');
     await db.query(
       `INSERT INTO mobile_password_resets (user_id, code_hash, expires_at, attempts)
-       VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE), 0)
-       ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash),
-         expires_at = VALUES(expires_at), attempts = 0, created_at = CURRENT_TIMESTAMP`,
+       VALUES ($1, $2, NOW() + INTERVAL '10 minutes', 0)
+       ON CONFLICT (user_id) DO UPDATE SET
+         code_hash = EXCLUDED.code_hash,
+         expires_at = EXCLUDED.expires_at,
+         attempts = 0,
+         created_at = CURRENT_TIMESTAMP`,
       [user.id, codeHash],
     );
 
@@ -557,7 +573,7 @@ export async function requestPasswordReset(
         text: `Kode reset password Anda: ${code}. Kode berlaku selama 10 menit. Jika Anda tidak meminta reset, abaikan email ini.`,
       });
     } catch (error) {
-      await db.query('DELETE FROM mobile_password_resets WHERE user_id = ?', [user.id]);
+      await db.query('DELETE FROM mobile_password_resets WHERE user_id = $1', [user.id]);
       throw error;
     }
 
@@ -576,21 +592,21 @@ export async function resetPassword(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const connection = await db.getConnection();
+  const connection = await db.connect();
   let transactionStarted = false;
   try {
-    await connection.beginTransaction();
+    await connection.query('BEGIN');
     transactionStarted = true;
-    const [rows] = await connection.query<RowDataPacket[]>(
+    const { rows } = await connection.query(
       `SELECT r.user_id, r.code_hash, r.expires_at, r.attempts
        FROM mobile_password_resets r JOIN users u ON u.id = r.user_id
-       WHERE u.email = ? FOR UPDATE`,
+       WHERE u.email = $1 FOR UPDATE`,
       [email.trim()],
     );
     const reset = rows[0];
     if (!reset || new Date(reset.expires_at).getTime() <= Date.now() ||
         Number(reset.attempts) >= 5) {
-      await connection.rollback();
+      await connection.query('ROLLBACK');
       transactionStarted = false;
       res.status(400).json({ message: 'Kode reset tidak valid atau kedaluwarsa.' });
       return;
@@ -601,28 +617,28 @@ export async function resetPassword(req: Request, res: Response): Promise<void> 
     if (receivedHash.length !== savedHash.length ||
         !timingSafeEqual(receivedHash, savedHash)) {
       await connection.query(
-        'UPDATE mobile_password_resets SET attempts = attempts + 1 WHERE user_id = ?',
+        'UPDATE mobile_password_resets SET attempts = attempts + 1 WHERE user_id = $1',
         [reset.user_id],
       );
-      await connection.commit();
+      await connection.query('COMMIT');
       transactionStarted = false;
       res.status(400).json({ message: 'Kode reset tidak valid atau kedaluwarsa.' });
       return;
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await connection.query('UPDATE users SET password = ? WHERE id = ?', [
+    await connection.query('UPDATE users SET password = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
       passwordHash,
       reset.user_id,
     ]);
-    await connection.query('DELETE FROM mobile_password_resets WHERE user_id = ?', [
+    await connection.query('DELETE FROM mobile_password_resets WHERE user_id = $1', [
       reset.user_id,
     ]);
-    await connection.commit();
+    await connection.query('COMMIT');
     transactionStarted = false;
     res.json({ message: 'Password berhasil diperbarui. Silakan login kembali.' });
   } catch {
-    if (transactionStarted) await connection.rollback();
+    if (transactionStarted) await connection.query('ROLLBACK');
     res.status(500).json({ message: 'Password gagal diperbarui.' });
   } finally {
     connection.release();

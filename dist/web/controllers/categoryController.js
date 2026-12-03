@@ -12,10 +12,10 @@ const getCategories = async (req, res) => {
         let query = 'SELECT * FROM categories';
         const params = [];
         if (type) {
-            query += ' WHERE type = ?';
             params.push(type);
+            query += ` WHERE type = $${params.length}`;
         }
-        const [rows] = await db_1.default.execute(query, params);
+        const { rows } = await db_1.default.query(query, params);
         return res.status(200).json({
             success: true,
             data: rows,
@@ -35,11 +35,11 @@ const createCategory = async (req, res) => {
             return res.status(400).json({ message: 'Nama dan tipe kategori wajib diisi.' });
         }
         const finalIcon = icon || 'utensils';
-        const [result] = await db_1.default.execute('INSERT INTO categories (name, type, icon) VALUES (?, ?, ?)', [name, type, finalIcon]);
+        const { rows } = await db_1.default.query('INSERT INTO categories (name, type, icon) VALUES ($1, $2, $3) RETURNING id', [name, type, finalIcon]);
         return res.status(201).json({
             success: true,
             message: 'Kategori berhasil ditambahkan',
-            data: { id: result.insertId, name, type, icon: finalIcon },
+            data: { id: rows[0].id, name, type, icon: finalIcon },
         });
     }
     catch (error) {
@@ -57,8 +57,8 @@ const updateCategory = async (req, res) => {
             return res.status(400).json({ message: 'Nama dan tipe kategori wajib diisi.' });
         }
         const finalIcon = icon || 'utensils';
-        const [result] = await db_1.default.execute('UPDATE categories SET name = ?, type = ?, icon = ? WHERE id = ?', [name, type, finalIcon, id]);
-        if (result.affectedRows === 0) {
+        const result = await db_1.default.query('UPDATE categories SET name = $1, type = $2, icon = $3 WHERE id = $4', [name, type, finalIcon, id]);
+        if ((result.rowCount ?? 0) === 0) {
             return res.status(404).json({ message: 'Kategori tidak ditemukan.' });
         }
         return res.status(200).json({
@@ -77,8 +77,8 @@ exports.updateCategory = updateCategory;
 const deleteCategory = async (req, res) => {
     try {
         const { id } = req.params;
-        const [result] = await db_1.default.execute('DELETE FROM categories WHERE id = ?', [id]);
-        if (result.affectedRows === 0) {
+        const result = await db_1.default.query('DELETE FROM categories WHERE id = $1', [id]);
+        if ((result.rowCount ?? 0) === 0) {
             return res.status(404).json({ message: 'Kategori tidak ditemukan.' });
         }
         return res.status(200).json({

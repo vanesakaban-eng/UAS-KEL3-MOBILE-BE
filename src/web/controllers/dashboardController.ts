@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import db from '../config/db';
-import { RowDataPacket } from 'mysql2';
 
 const resolveTargetMonth = (
   rawMonth?: unknown
@@ -39,30 +38,30 @@ export const getDashboardStats = async (req: Request, res: Response): Promise<vo
     const endDate = `${nextYear}-${nextMonth}-01 00:00:00`;
 
     // 1. Total pengguna sampai akhir bulan terpilih & pengguna baru di bulan terpilih
-    const [totalUsersRows] = await db.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM users WHERE LOWER(role) = 'user' AND created_at < ?`,
+    const { rows: totalUsersRows } = await db.query(
+      `SELECT COUNT(*) AS total FROM users WHERE LOWER(role) = 'user' AND created_at < $1`,
       [endDate]
     );
     const totalPengguna = Number(totalUsersRows[0]?.total ?? 0);
 
-    const [newUsersRows] = await db.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM users WHERE LOWER(role) = 'user' AND created_at >= ? AND created_at < ?`,
+    const { rows: newUsersRows } = await db.query(
+      `SELECT COUNT(*) AS total FROM users WHERE LOWER(role) = 'user' AND created_at >= $1 AND created_at < $2`,
       [startDate, endDate]
     );
     const penggunaBaru = Number(newUsersRows[0]?.total ?? 0);
     const penggunaAktif = totalPengguna;
 
     // 2. Aktivitas & penggunaan fitur pada bulan terpilih
-    const [[txRow]] = await db.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM mobile_transactions WHERE created_at >= ? AND created_at < ?`,
+    const { rows: [txRow] } = await db.query(
+      `SELECT COUNT(*) AS total FROM mobile_transactions WHERE created_at >= $1 AND created_at < $2`,
       [startDate, endDate]
     );
-    const [[budgetRow]] = await db.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM mobile_budgets WHERE created_at >= ? AND created_at < ?`,
+    const { rows: [budgetRow] } = await db.query(
+      `SELECT COUNT(*) AS total FROM mobile_budgets WHERE created_at >= $1 AND created_at < $2`,
       [startDate, endDate]
     );
-    const [[savingRow]] = await db.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM mobile_savings WHERE created_at >= ? AND created_at < ?`,
+    const { rows: [savingRow] } = await db.query(
+      `SELECT COUNT(*) AS total FROM mobile_savings WHERE created_at >= $1 AND created_at < $2`,
       [startDate, endDate]
     );
 
@@ -93,12 +92,12 @@ export const getDashboardStats = async (req: Request, res: Response): Promise<vo
         : [];
 
     // 3. Daftar pengguna terbaru pada bulan terpilih
-    const [recentUserRows] = await db.query<RowDataPacket[]>(
+    const { rows: recentUserRows } = await db.query(
       `SELECT id, nama, email, created_at, role
        FROM users
        WHERE LOWER(role) = 'user'
-         AND created_at >= ?
-         AND created_at < ?
+         AND created_at >= $1
+         AND created_at < $2
        ORDER BY created_at DESC, id DESC
        LIMIT 5`,
       [startDate, endDate]

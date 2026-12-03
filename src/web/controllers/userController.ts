@@ -1,31 +1,30 @@
 import { Request, Response } from 'express';
 import db from '../config/db';
-import { RowDataPacket, ResultSetHeader } from 'mysql2';
 
 export const getAllUsers = async (_req: Request, res: Response): Promise<void> => {
   try {
     // 1. Ambil semua data pengguna dari database
-    const [users] = await db.query<RowDataPacket[]>(
+    const { rows: users } = await db.query(
       'SELECT id, nama, email, status, created_at, role FROM users ORDER BY created_at DESC'
     );
 
     // 2. Hitung Statistik Otomatis dari Database
-    const [totalRows] = await db.query<RowDataPacket[]>('SELECT COUNT(*) as total FROM users');
+    const { rows: totalRows } = await db.query('SELECT COUNT(*) AS total FROM users');
     const totalTerdaftar = totalRows[0].total;
 
-    const [activeRows] = await db.query<RowDataPacket[]>(
-      "SELECT COUNT(*) as total FROM users WHERE status = 'Aktif'"
+    const { rows: activeRows } = await db.query(
+      "SELECT COUNT(*) AS total FROM users WHERE status = 'Aktif'"
     );
     const penggunaAktif = activeRows[0].total;
 
-    const [inactiveRows] = await db.query<RowDataPacket[]>(
-      "SELECT COUNT(*) as total FROM users WHERE status = 'Nonaktif'"
+    const { rows: inactiveRows } = await db.query(
+      "SELECT COUNT(*) AS total FROM users WHERE status = 'Nonaktif'"
     );
     const penggunaNonaktif = inactiveRows[0].total;
 
     // Hitung pendaftar bulan ini
-    const [monthlyRows] = await db.query<RowDataPacket[]>(
-      'SELECT COUNT(*) as total FROM users WHERE MONTH(created_at) = MONTH(CURRENT_DATE()) AND YEAR(created_at) = YEAR(CURRENT_DATE())'
+    const { rows: monthlyRows } = await db.query(
+      'SELECT COUNT(*) AS total FROM users WHERE EXTRACT(MONTH FROM created_at) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM created_at) = EXTRACT(YEAR FROM CURRENT_DATE)'
     );
     const pendaftarBulanIni = monthlyRows[0].total;
 
@@ -53,8 +52,8 @@ export const getUserDetailWeb = async (req: Request, res: Response): Promise<voi
   try {
     const { id } = req.params;
 
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, nama, email, status, created_at, role FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, nama, email, status, created_at, role FROM users WHERE id = $1 LIMIT 1',
       [id]
     );
 
@@ -83,8 +82,8 @@ export const getUserDetailWeb = async (req: Request, res: Response): Promise<voi
     }> = [];
 
     try {
-      const [logs] = await db.query<RowDataPacket[]>(
-        'SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 5',
+      const { rows: logs } = await db.query(
+        'SELECT * FROM audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5',
         [id]
       );
       activities = logs.map((log) => ({
@@ -137,8 +136,8 @@ export const toggleUserStatusWeb = async (req: Request, res: Response): Promise<
     const { id } = req.params;
     const requestedStatus: 'Aktif' | 'Nonaktif' | undefined = req.body?.status;
 
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, status FROM users WHERE id = ? LIMIT 1',
+    const { rows } = await db.query(
+      'SELECT id, status FROM users WHERE id = $1 LIMIT 1',
       [id]
     );
 
@@ -159,7 +158,7 @@ export const toggleUserStatusWeb = async (req: Request, res: Response): Promise<
         ? 'Nonaktif'
         : 'Aktif';
 
-    await db.query<ResultSetHeader>('UPDATE users SET status = ? WHERE id = ?', [
+    await db.query('UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
       nextStatus,
       id,
     ]);

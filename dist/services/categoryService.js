@@ -13,11 +13,11 @@ async function listCategories(typeOnly) {
     let query = 'SELECT id, name, type, icon, color, is_active, created_at FROM master_categories WHERE is_active = TRUE';
     const params = [];
     if (typeOnly) {
-        query += ' AND type = ?';
         params.push(typeOnly);
+        query += ` AND type = $${params.length}`;
     }
     query += ' ORDER BY name ASC';
-    const [rows] = await db_1.default.query(query, params);
+    const { rows } = await db_1.default.query(query, params);
     return rows.map((r) => ({
         id: Number(r.id),
         name: r.name,
@@ -29,25 +29,26 @@ async function listCategories(typeOnly) {
     }));
 }
 async function createCategory(adminId, data) {
-    const [res] = (await db_1.default.query('INSERT INTO master_categories (name, type, icon, color) VALUES (?, ?, ?, ?)', [data.name.trim(), data.type, data.icon || 'category', data.color || '#3b82f6']));
+    const { rows } = await db_1.default.query('INSERT INTO master_categories (name, type, icon, color) VALUES ($1, $2, $3, $4) RETURNING id', [data.name.trim(), data.type, data.icon || 'category', data.color || '#3b82f6']);
+    const insertedId = Number(rows[0].id);
     await (0, auditService_1.logAudit)({
         userId: adminId,
         action: 'CREATE_CATEGORY',
         resource: 'master_categories',
-        resourceId: res.insertId,
+        resourceId: insertedId,
         details: data,
     });
-    return res.insertId;
+    return insertedId;
 }
 async function updateCategory(adminId, id, data) {
-    const [res] = (await db_1.default.query(`UPDATE master_categories
-     SET name = COALESCE(?, name),
-         type = COALESCE(?, type),
-         icon = COALESCE(?, icon),
-         color = COALESCE(?, color),
-         is_active = COALESCE(?, is_active)
-     WHERE id = ?`, [data.name?.trim() || null, data.type || null, data.icon || null, data.color || null, data.is_active ?? null, id]));
-    if (res.affectedRows > 0) {
+    const res = await db_1.default.query(`UPDATE master_categories
+     SET name = COALESCE($1, name),
+         type = COALESCE($2, type),
+         icon = COALESCE($3, icon),
+         color = COALESCE($4, color),
+         is_active = COALESCE($5, is_active)
+     WHERE id = $6`, [data.name?.trim() || null, data.type || null, data.icon || null, data.color || null, data.is_active ?? null, id]);
+    if ((res.rowCount ?? 0) > 0) {
         await (0, auditService_1.logAudit)({
             userId: adminId,
             action: 'UPDATE_CATEGORY',
@@ -61,8 +62,8 @@ async function updateCategory(adminId, id, data) {
 }
 async function deleteCategory(adminId, id) {
     // Soft delete (is_active = FALSE) agar transaksi lama tetap valid
-    const [res] = (await db_1.default.query('UPDATE master_categories SET is_active = FALSE WHERE id = ?', [id]));
-    if (res.affectedRows > 0) {
+    const res = await db_1.default.query('UPDATE master_categories SET is_active = FALSE WHERE id = $1', [id]);
+    if ((res.rowCount ?? 0) > 0) {
         await (0, auditService_1.logAudit)({
             userId: adminId,
             action: 'DELETE_CATEGORY',

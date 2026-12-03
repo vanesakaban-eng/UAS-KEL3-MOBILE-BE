@@ -15,7 +15,7 @@ async function logAudit(params) {
             ? JSON.stringify(params.details)
             : params.details || null;
         await db_1.default.query(`INSERT INTO audit_logs (user_id, action, resource, resource_id, details, ip_address)
-       VALUES (?, ?, ?, ?, ?, ?)`, [
+       VALUES ($1, $2, $3, $4, $5, $6)`, [
             params.userId || null,
             params.action,
             params.resource,

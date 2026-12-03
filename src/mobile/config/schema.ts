@@ -5,17 +5,35 @@ export async function initializeSchema(): Promise<void> {
   // 1. KATEGORI PENGGUNA DAN PERAN: Tabel users
   await db.query(`
     CREATE TABLE IF NOT EXISTS users (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      id BIGSERIAL PRIMARY KEY,
       nama VARCHAR(255) NOT NULL,
       email VARCHAR(255) NOT NULL UNIQUE,
       whatsapp VARCHAR(50) NOT NULL DEFAULT '',
       password VARCHAR(255) NOT NULL,
-      role ENUM('admin', 'user') NOT NULL DEFAULT 'user',
+      jabatan VARCHAR(100) NULL,
+      role VARCHAR(20) NOT NULL DEFAULT 'user' CHECK (LOWER(role) IN ('admin', 'user')),
+      status VARCHAR(20) NOT NULL DEFAULT 'Aktif',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      KEY ix_users_role (role)
-    ) ENGINE=InnoDB
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
+  await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS jabatan VARCHAR(100) NULL`);
+  await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'Aktif'`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_users_role ON users (role)`);
+
+  // Tabel sesi perangkat pengguna (Web Admin Settings)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
+      device VARCHAR(255) NOT NULL DEFAULT 'Perangkat Aktif',
+      os VARCHAR(100) NOT NULL DEFAULT 'Perangkat Aktif',
+      user_agent TEXT NOT NULL,
+      last_active TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_user_sessions_user ON user_sessions (user_id)`);
 
   // Tabel verifikasi pendaftaran & reset password
   await db.query(`
@@ -25,120 +43,132 @@ export async function initializeSchema(): Promise<void> {
       whatsapp VARCHAR(50) NOT NULL DEFAULT '',
       password_hash VARCHAR(255) NOT NULL,
       code_hash CHAR(64) NOT NULL,
-      expires_at DATETIME NOT NULL,
-      attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      expires_at TIMESTAMP NOT NULL,
+      attempts SMALLINT NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB
+    )
   `);
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS mobile_password_resets (
-      user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+      user_id BIGINT NOT NULL PRIMARY KEY,
       code_hash CHAR(64) NOT NULL,
-      expires_at DATETIME NOT NULL,
-      attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      expires_at TIMESTAMP NOT NULL,
+      attempts SMALLINT NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB
+    )
   `);
 
-  // 2. KATEGORI DATA MASTER: Tabel master_categories
+  // 2. KATEGORI DATA MASTER: Tabel master_categories & categories
   await db.query(`
     CREATE TABLE IF NOT EXISTS master_categories (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      id BIGSERIAL PRIMARY KEY,
       name VARCHAR(100) NOT NULL UNIQUE,
-      type ENUM('expense', 'income') NOT NULL DEFAULT 'expense',
+      type VARCHAR(20) NOT NULL DEFAULT 'expense' CHECK (type IN ('expense', 'income')),
       icon VARCHAR(100) NOT NULL DEFAULT 'category',
       color VARCHAR(50) NOT NULL DEFAULT '#3b82f6',
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      KEY ix_master_cat_type (type),
-      KEY ix_master_cat_active (is_active)
-    ) ENGINE=InnoDB
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_master_cat_type ON master_categories (type)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_master_cat_active ON master_categories (is_active)`);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS categories (
+      id BIGSERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      type VARCHAR(20) NOT NULL DEFAULT 'expense',
+      icon VARCHAR(100) NOT NULL DEFAULT 'utensils',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
 
   // 3. KATEGORI TRANSAKSI / AKTIVITAS FINANSIAL
   await db.query(`
     CREATE TABLE IF NOT EXISTS mobile_budgets (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      user_id BIGINT UNSIGNED NOT NULL,
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
       month_start DATE NOT NULL,
-      amount DECIMAL(15, 2) NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_mobile_budget_user_month (user_id, month_start),
-      KEY ix_mobile_budget_user (user_id)
-    ) ENGINE=InnoDB
+      amount NUMERIC(15, 2) NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (user_id, month_start)
+    )
   `);
+  await db.query(`ALTER TABLE mobile_budgets ADD COLUMN IF NOT EXISTS created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_mobile_budget_user ON mobile_budgets (user_id)`);
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS mobile_savings (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      user_id BIGINT UNSIGNED NOT NULL,
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
       name VARCHAR(150) NOT NULL,
-      target_amount DECIMAL(15, 2) NOT NULL,
-      current_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
-      note TEXT NOT NULL,
+      target_amount NUMERIC(15, 2) NOT NULL,
+      current_amount NUMERIC(15, 2) NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
       category VARCHAR(100) NOT NULL,
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      KEY ix_mobile_savings_user (user_id)
-    ) ENGINE=InnoDB
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_mobile_savings_user ON mobile_savings (user_id)`);
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS mobile_transactions (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      user_id BIGINT UNSIGNED NOT NULL,
-      category_id BIGINT UNSIGNED NULL,
-      saving_id BIGINT UNSIGNED NULL,
-      transaction_type ENUM('expense', 'income', 'saving') NOT NULL,
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
+      category_id BIGINT NULL,
+      saving_id BIGINT NULL,
+      transaction_type VARCHAR(20) NOT NULL CHECK (transaction_type IN ('expense', 'income', 'saving')),
       category VARCHAR(100) NOT NULL,
-      amount DECIMAL(15, 2) NOT NULL,
+      amount NUMERIC(15, 2) NOT NULL,
       transaction_date DATE NOT NULL,
       location VARCHAR(255) NOT NULL DEFAULT '',
-      purpose TEXT NOT NULL,
+      purpose TEXT NOT NULL DEFAULT '',
       method VARCHAR(50) NOT NULL DEFAULT '',
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      KEY ix_mobile_transactions_user_date (user_id, transaction_date),
-      KEY ix_mobile_transactions_saving (saving_id),
-      KEY ix_mobile_transactions_type (transaction_type)
-    ) ENGINE=InnoDB
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_mobile_transactions_user_date ON mobile_transactions (user_id, transaction_date)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_mobile_transactions_saving ON mobile_transactions (saving_id)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_mobile_transactions_type ON mobile_transactions (transaction_type)`);
 
   // 4. KATEGORI HASIL AI (dengan status verifikasi manual oleh Web Admin)
   await db.query(`
     CREATE TABLE IF NOT EXISTS ai_results (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      user_id BIGINT UNSIGNED NOT NULL,
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL,
       prompt_type VARCHAR(50) NOT NULL DEFAULT 'financial_insight',
       raw_input TEXT NOT NULL,
       sanitized_input TEXT NOT NULL,
-      ai_output_json JSON NOT NULL,
-      verification_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
-      verified_by BIGINT UNSIGNED NULL,
+      ai_output_json JSONB NOT NULL,
+      verification_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'approved', 'rejected')),
+      verified_by BIGINT NULL,
       verification_note TEXT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      verified_at DATETIME NULL,
-      KEY ix_ai_user (user_id),
-      KEY ix_ai_status (verification_status),
-      KEY ix_ai_created (created_at)
-    ) ENGINE=InnoDB
+      verified_at TIMESTAMP NULL
+    )
   `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_ai_user ON ai_results (user_id)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_ai_status ON ai_results (verification_status)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_ai_created ON ai_results (created_at)`);
 
   // 5. KATEGORI LOG AUDIT (Audit Trail aktivitas pengguna & admin)
   await db.query(`
     CREATE TABLE IF NOT EXISTS audit_logs (
-      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      user_id BIGINT UNSIGNED NULL,
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NULL,
       action VARCHAR(100) NOT NULL,
       resource VARCHAR(100) NOT NULL,
       resource_id VARCHAR(100) NULL,
       details TEXT NULL,
       ip_address VARCHAR(50) NULL,
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      KEY ix_audit_user (user_id),
-      KEY ix_audit_action (action),
-      KEY ix_audit_resource (resource)
-    ) ENGINE=InnoDB
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
   `);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_audit_user ON audit_logs (user_id)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_audit_action ON audit_logs (action)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS ix_audit_resource ON audit_logs (resource)`);
 
   // SEED DATA MASTER KATEGORI DEFAULT JIKA KOSONG
   await seedDefaultMasterCategories();
@@ -148,8 +178,8 @@ export async function initializeSchema(): Promise<void> {
 }
 
 async function seedDefaultMasterCategories(): Promise<void> {
-  const [rows] = (await db.query('SELECT COUNT(*) AS cnt FROM master_categories')) as any[];
-  if (rows[0]?.cnt > 0) return;
+  const { rows } = await db.query('SELECT COUNT(*) AS cnt FROM master_categories');
+  if (Number(rows[0]?.cnt ?? 0) > 0) return;
 
   const defaultCategories = [
     { name: 'Makanan & Minuman', type: 'expense', icon: 'fastfood', color: '#f59e0b' },
@@ -166,7 +196,7 @@ async function seedDefaultMasterCategories(): Promise<void> {
 
   for (const cat of defaultCategories) {
     await db.query(
-      'INSERT IGNORE INTO master_categories (name, type, icon, color) VALUES (?, ?, ?, ?)',
+      'INSERT INTO master_categories (name, type, icon, color) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO NOTHING',
       [cat.name, cat.type, cat.icon, cat.color]
     );
   }
@@ -174,23 +204,23 @@ async function seedDefaultMasterCategories(): Promise<void> {
 
 async function seedDefaultUsers(): Promise<void> {
   // Seed default admin jika belum ada
-  const [adminRows] = (await db.query('SELECT id FROM users WHERE email = ?', ['admin@uku.id'])) as any[];
+  const { rows: adminRows } = await db.query('SELECT id FROM users WHERE email = $1', ['admin@uku.id']);
   if (adminRows.length === 0) {
     const adminPassHash = await bcrypt.hash('Admin123!', 10);
     await db.query(
       `INSERT INTO users (nama, email, whatsapp, password, role)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5)`,
       ['Administrator UKu', 'admin@uku.id', '081234567890', adminPassHash, 'admin']
     );
   }
 
   // Seed default regular user jika belum ada
-  const [userRows] = (await db.query('SELECT id FROM users WHERE email = ?', ['user@uku.id'])) as any[];
+  const { rows: userRows } = await db.query('SELECT id FROM users WHERE email = $1', ['user@uku.id']);
   if (userRows.length === 0) {
     const userPassHash = await bcrypt.hash('User123!', 10);
     await db.query(
       `INSERT INTO users (nama, email, whatsapp, password, role)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5)`,
       ['Pengguna Demo', 'user@uku.id', '089876543210', userPassHash, 'user']
     );
   }

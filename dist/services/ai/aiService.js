@@ -138,16 +138,17 @@ async function generateFinancialInsight(userId, userInput, promptType = 'financi
     }
     // 4. Validasi Output JSON
     const validatedData = validateAiJson(aiRawOutput);
-    // 5. Simpan Hasil AI ke Database MySQL
-    const [insertResult] = (await db_1.default.query(`INSERT INTO ai_results (user_id, prompt_type, raw_input, sanitized_input, ai_output_json, verification_status)
-     VALUES (?, ?, ?, ?, ?, 'approved')`, [
+    // 5. Simpan Hasil AI ke Database PostgreSQL
+    const { rows: insertRows } = await db_1.default.query(`INSERT INTO ai_results (user_id, prompt_type, raw_input, sanitized_input, ai_output_json, verification_status)
+     VALUES ($1, $2, $3, $4, $5::jsonb, 'approved')
+     RETURNING id`, [
         userId,
         promptType,
         userInput,
         sanitizedInput,
         JSON.stringify(validatedData),
-    ]));
-    const aiResultId = insertResult.insertId;
+    ]);
+    const aiResultId = insertRows[0].id;
     // Catat Audit Log
     await (0, auditService_1.logAudit)({
         userId,
@@ -212,10 +213,10 @@ function generateFallbackJson(input) {
  * Verifikasi Manual Hasil AI oleh Web Admin
  */
 async function verifyAiResult(aiResultId, adminId, status, verificationNote) {
-    const [updateResult] = (await db_1.default.query(`UPDATE ai_results
-     SET verification_status = ?, verified_by = ?, verification_note = ?, verified_at = NOW()
-     WHERE id = ?`, [status, adminId, verificationNote || null, aiResultId]));
-    if (updateResult.affectedRows > 0) {
+    const updateResult = await db_1.default.query(`UPDATE ai_results
+     SET verification_status = $1, verified_by = $2, verification_note = $3, verified_at = NOW()
+     WHERE id = $4`, [status, adminId, verificationNote || null, aiResultId]);
+    if ((updateResult.rowCount ?? 0) > 0) {
         await (0, auditService_1.logAudit)({
             userId: adminId,
             action: status === 'approved' ? 'AI_RESULT_APPROVED' : 'AI_RESULT_REJECTED',

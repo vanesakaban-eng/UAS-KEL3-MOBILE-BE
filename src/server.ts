@@ -15,7 +15,7 @@ void initializeSchema()
     console.log('[Database] 5 Kategori Tabel berhasil diinisialisasi dan disiapkan.');
   })
   .catch((err) => {
-    console.error('[Database Warning] Skema database belum dapat disiapkan; pastikan MySQL aktif dan database db_uku tersedia.', err.message);
+    console.error('[Database Warning] Skema database belum dapat disiapkan; pastikan koneksi Neon PostgreSQL (DATABASE_URL) aktif dan valid.', err.message);
   })
   .finally(() => {
     app.listen(port, () => {

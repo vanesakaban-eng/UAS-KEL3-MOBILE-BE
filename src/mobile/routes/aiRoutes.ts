@@ -1,5 +1,4 @@
-import { Response, Router } from 'express';
-import { RowDataPacket } from 'mysql2';
+import { Router } from 'express';
 import db from '../config/db';
 import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/authMiddleware';
 import { generateFinancialInsight, verifyAiResult } from '../../services/ai/aiService';
@@ -51,10 +50,10 @@ router.get('/history', requireAuth, async (req, res) => {
   const authReq = req as AuthenticatedRequest;
 
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
+    const { rows } = await db.query(
       `SELECT id, prompt_type, raw_input, ai_output_json, verification_status, verification_note, created_at, verified_at
        FROM ai_results
-       WHERE user_id = ?
+       WHERE user_id = $1
        ORDER BY id DESC
        LIMIT 20`,
       [authReq.userId],
@@ -83,8 +82,8 @@ router.get('/history', requireAuth, async (req, res) => {
  */
 router.get('/pending', requireAuth, requireRole('admin'), async (_req, res) => {
   try {
-    const [rows] = await db.query<RowDataPacket[]>(`
-      SELECT a.id, a.user_id, u.nama as userName, u.email as userEmail,
+    const { rows } = await db.query(`
+      SELECT a.id, a.user_id, u.nama AS "userName", u.email AS "userEmail",
              a.prompt_type, a.raw_input, a.sanitized_input, a.ai_output_json,
              a.verification_status, a.created_at
       FROM ai_results a
