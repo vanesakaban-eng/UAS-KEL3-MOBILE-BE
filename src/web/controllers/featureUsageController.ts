@@ -6,10 +6,21 @@ const DATE_COLUMNS = ['created_at', 'createdat', 'tanggal', 'date'];
 async function countTableRows(
   table: string,
   monthParam: string,
+  dateParam: string,
   rangeParam: 'month' | 'week'
 ): Promise<number> {
+  const hasSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam);
+
   for (const col of DATE_COLUMNS) {
     try {
+      if (hasSpecificDate) {
+        const { rows } = await db.query(
+          `SELECT COUNT(*) AS total FROM ${table} WHERE to_char(${col}, 'YYYY-MM-DD') = $1`,
+          [dateParam]
+        );
+        return Number(rows?.[0]?.total || 0);
+      }
+
       if (rangeParam === 'week') {
         const { rows } = await db.query(
           `SELECT COUNT(*) AS total FROM ${table} WHERE ${col} >= NOW() - INTERVAL '7 days'`
@@ -39,6 +50,7 @@ async function countTableRows(
 export const getFeatureUsageStats = async (req: Request, res: Response) => {
   try {
     const monthParam = String(req.query.month || '').trim();
+    const dateParam = String(req.query.date || '').trim();
     const rangeParam: 'month' | 'week' =
       req.query.range === 'week' ? 'week' : 'month';
     const statusParam = String(req.query.status || 'ALL').trim();
@@ -46,16 +58,19 @@ export const getFeatureUsageStats = async (req: Request, res: Response) => {
     const expenseCount = await countTableRows(
       'mobile_transactions',
       monthParam,
+      dateParam,
       rangeParam
     );
     const budgetCount = await countTableRows(
       'mobile_budgets',
       monthParam,
+      dateParam,
       rangeParam
     );
     const savingCount = await countTableRows(
       'mobile_savings',
       monthParam,
+      dateParam,
       rangeParam
     );
 
@@ -153,6 +168,7 @@ export const getFeatureUsageStats = async (req: Request, res: Response) => {
       message: 'Berhasil mengambil data statistik penggunaan fitur',
       data: {
         month: monthParam,
+        date: dateParam,
         range: rangeParam,
         totalActivities,
         totalUsage: totalActivities,
