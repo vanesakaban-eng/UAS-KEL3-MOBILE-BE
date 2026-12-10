@@ -11,7 +11,7 @@ export async function initializeSchema(): Promise<void> {
       whatsapp VARCHAR(50) NOT NULL DEFAULT '',
       password VARCHAR(255) NOT NULL,
       jabatan VARCHAR(100) NULL,
-      role VARCHAR(20) NOT NULL DEFAULT 'user' CHECK (LOWER(role) IN ('admin', 'user')),
+      role VARCHAR(20) NOT NULL DEFAULT 'admin' CHECK (LOWER(role) IN ('admin', 'user')),
       status VARCHAR(20) NOT NULL DEFAULT 'Aktif',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -19,6 +19,9 @@ export async function initializeSchema(): Promise<void> {
   `);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS jabatan VARCHAR(100) NULL`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'Aktif'`);
+  // Samakan default role pada database yang sudah terlanjur dibuat dengan
+  // default di skema: akun baru lewat website menjadi admin.
+  await db.query(`ALTER TABLE users ALTER COLUMN role SET DEFAULT 'admin'`);
   await db.query(`CREATE INDEX IF NOT EXISTS ix_users_role ON users (role)`);
 
   // Tabel sesi perangkat pengguna (Web Admin Settings)

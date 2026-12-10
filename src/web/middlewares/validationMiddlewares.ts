@@ -14,20 +14,19 @@ export const validateRegisterManual = (req: Request, res: Response, next: NextFu
   }
 
 
-  // 2. Validasi Email: Wajib String, Maksimal 255 Karakter (VARCHAR(255)), & Wajib berdomain @uku.co.id atau @uku.id
+  // 2. Validasi Email: Wajib String, Maksimal 255 Karakter (VARCHAR(255)).
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ success: false, message: 'Email wajib diisi dan harus berupa teks (string).' });
   }
   if (email.length > 255) {
     return res.status(400).json({ success: false, message: 'Email tidak boleh lebih dari 255 karakter.' });
   }
- 
-  // Pembatasan registrasi agar hanya email domain internal UKu yang bisa mendaftar
-  const isAllowedDomain = email.endsWith('@uku.co.id') || email.endsWith('@uku.id');
-  if (!isAllowedDomain) {
+
+  // Semua penyedia email (Gmail, Yahoo, Outlook, email kampus, dll.) boleh mendaftar.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
     return res.status(400).json({
       success: false,
-      message: 'Pendaftaran dibatasi! Email harus menggunakan domain resmi UKu (@uku.co.id).'
+      message: 'Format email tidak valid. Contoh: nama@gmail.com.'
     });
   }
 

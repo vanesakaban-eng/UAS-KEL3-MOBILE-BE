@@ -182,9 +182,11 @@ export async function generateFinancialInsight(
   const validatedData = validateAiJson(aiRawOutput);
 
   // 5. Simpan Hasil AI ke Database PostgreSQL
+  //    Disimpan sebagai 'pending' agar admin dapat memverifikasi hasil AI
+  //    secara manual di Web Admin sebelum dianggap final.
   const { rows: insertRows } = await db.query(
     `INSERT INTO ai_results (user_id, prompt_type, raw_input, sanitized_input, ai_output_json, verification_status)
-     VALUES ($1, $2, $3, $4, $5::jsonb, 'approved')
+     VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
      RETURNING id`,
     [
       userId,
@@ -209,56 +211,171 @@ export async function generateFinancialInsight(
   return {
     id: aiResultId,
     data: validatedData,
-    verificationStatus: 'approved',
+    verificationStatus: 'pending',
   };
 }
 
 /**
  * Intelligent Fallback Engine yang menghasilkan format JSON sesuai skema
  * jika Gemini API Key belum terpasang atau kuota habis.
+ *
+ * Engine ini membaca ringkasan keuangan yang dikirim mobile
+ * (budget, total pengeluaran, sisa budget, persentase, rincian kategori)
+ * sehingga hasilnya tetap relevan tanpa layanan AI eksternal.
  */
 function generateFallbackJson(input: string): string {
+  const budget = extractRupiah(input, /budget bulanan[^\n]*?(\d[\d.,]*)/i);
+  const totalExpense = extractRupiah(input, /total pengeluaran[^\n]*?(\d[\d.,]*)/i);
+  const remaining = extractRupiah(input, /sisa budget[^\n]*?(\d[\d.,]*)/i);
+  const percentMatch = input.match(
+    /persentase budget terpakai[^\n]*?(\d+(?:[.,]\d+)?)\s*%/i,
+  );
+  const parsedPercent = percentMatch
+    ? Number(percentMatch[1].replace(',', '.'))
+    : null;
+
+  const categories: { name: string; amount: number }[] = [];
+  const categoryRegex = /^\s*\*\s*(.+?):\s*Rp\s*([\d.,]+)\s*$/gm;
+  let categoryMatch: RegExpExecArray | null;
+  while ((categoryMatch = categoryRegex.exec(input)) !== null) {
+    const amount = Number(categoryMatch[2].replace(/[^\d]/g, ''));
+    if (amount > 0) {
+      categories.push({ name: categoryMatch[1].trim(), amount });
+    }
+  }
+  categories.sort((a, b) => b.amount - a.amount);
+
   const lower = input.toLowerCase();
-  let estimatedAmount = 0;
-  const numMatch = input.match(/(\d[\d.,]*)/);
-  if (numMatch) {
-    const rawNum = numMatch[1].replace(/[.,]/g, '');
-    estimatedAmount = Number(rawNum) || 0;
+  let category = categories[0]?.name ?? 'Kebutuhan Harian';
+  if (categories.length === 0) {
+    if (/makan|kopi|resto|bill|kafe/.test(lower)) {
+      category = 'Makanan & Minuman';
+    } else if (/bensin|ojek|transport|parkir/.test(lower)) {
+      category = 'Transportasi';
+    } else if (/belanja|mall|baju/.test(lower)) {
+      category = 'Belanja & Kebutuhan';
+    } else if (/hutang|pinjol|kredit|tagihan/.test(lower)) {
+      category = 'Tagihan & Utilitas';
+    }
   }
 
-  let category = 'Kebutuhan Harian';
+  let amount = totalExpense ?? 0;
+  if (!amount) {
+    const numMatch = input.match(/(\d[\d.,]*)/);
+    if (numMatch) {
+      amount = Number(numMatch[1].replace(/[^\d]/g, '')) || 0;
+    }
+  }
+
+  const usedPercent =
+    parsedPercent ?? (budget && budget > 0 ? (amount / budget) * 100 : 0);
+  const isOverBudget = budget !== null && budget > 0 && amount > budget;
+  const isNearBudget =
+    budget !== null && budget > 0 && !isOverBudget && usedPercent >= 80;
+  const remainingBudget =
+    remaining ?? (budget !== null && budget > 0 ? budget - amount : null);
+
   let riskLevel: 'low' | 'medium' | 'high' = 'low';
-
-  if (lower.includes('makan') || lower.includes('kopi') || lower.includes('resto') || lower.includes('bill')) {
-    category = 'Makanan & Minuman';
-  } else if (lower.includes('bensin') || lower.includes('ojek') || lower.includes('transport')) {
-    category = 'Transportasi';
-  } else if (lower.includes('belanja') || lower.includes('mall') || lower.includes('baju')) {
-    category = 'Belanja & Kebutuhan';
-    riskLevel = 'medium';
-  } else if (lower.includes('hutang') || lower.includes('pinjol') || lower.includes('kredit')) {
-    category = 'Tagihan & Utilitas';
+  if (isOverBudget) {
     riskLevel = 'high';
+  } else if (isNearBudget || usedPercent >= 60) {
+    riskLevel = 'medium';
   }
+
+  const percentText = usedPercent.toFixed(1);
+  let summary: string;
+  if (budget !== null && budget > 0) {
+    if (isOverBudget) {
+      summary =
+        `Pengeluaran bulan ini ${formatRupiah(amount)} telah melebihi budget ` +
+        `${formatRupiah(budget)} (${percentText}% terpakai). ` +
+        'Perlu segera menekan pengeluaran yang tidak mendesak.';
+    } else if (isNearBudget) {
+      summary =
+        `Pengeluaran bulan ini ${formatRupiah(amount)} sudah mencapai ` +
+        `${percentText}% dari budget ${formatRupiah(budget)}. ` +
+        'Sisa budget menipis, prioritaskan kebutuhan utama.';
+    } else {
+      summary =
+        `Pengeluaran bulan ini ${formatRupiah(amount)} baru ${percentText}% ` +
+        `dari budget ${formatRupiah(budget)}. Kondisi keuangan masih sehat ` +
+        `dengan sisa budget ${formatRupiah(remainingBudget ?? budget - amount)}.`;
+    }
+  } else {
+    summary =
+      `Total pengeluaran bulan ini ${formatRupiah(amount)}. ` +
+      'Budget bulanan belum diatur sehingga pemantauan keuangan belum optimal.';
+  }
+
+  const insights: string[] = [];
+  if (category) {
+    insights.push(`Pos pengeluaran terbesar saat ini ada pada ${category}.`);
+  }
+  if (remainingBudget !== null) {
+    insights.push(
+      isOverBudget
+        ? `Defisit terhadap budget sebesar ${formatRupiah(Math.abs(remainingBudget))}.`
+        : `Sisa budget yang tersedia ${formatRupiah(remainingBudget)}.`,
+    );
+  }
+  if (categories.length > 1) {
+    insights.push(
+      `Pengeluaran tersebar di ${categories.length} kategori, terbesar ` +
+        `${formatRupiah(categories[0].amount)}.`,
+    );
+  }
+  if (insights.length === 0) {
+    insights.push(
+      `Aktivitas terdeteksi dominan pada pos pengeluaran ${category}.`,
+    );
+  }
+
+  const actionableAdvice: string[] = [];
+  if (isOverBudget) {
+    actionableAdvice.push(
+      'Hentikan sementara pengeluaran non-esensial sampai budget kembali seimbang.',
+    );
+    actionableAdvice.push(
+      'Evaluasi pos pengeluaran terbesar dan tetapkan batas harian.',
+    );
+  } else if (isNearBudget) {
+    actionableAdvice.push(
+      'Kurangi pembelian yang tidak direncanakan dalam beberapa hari ke depan.',
+    );
+    actionableAdvice.push('Sisihkan sisa budget untuk kebutuhan penting.');
+  } else {
+    actionableAdvice.push('Pertahankan pola belanja sesuai prioritas.');
+    actionableAdvice.push(
+      'Sisihkan sebagian sisa budget untuk tabungan atau dana darurat.',
+    );
+  }
+  actionableAdvice.push(
+    'Catat setiap pengeluaran agar analisis AI berikutnya makin akurat.',
+  );
 
   const result: AiFinancialOutput = {
-    summary: `Analisis aktivitas finansial menunjukkan alokasi pada kategori ${category}.`,
+    summary,
     category_suggestion: category,
-    total_amount: estimatedAmount,
+    total_amount: amount,
     risk_level: riskLevel,
-    insights: [
-      `Aktivitas terdeteksi dominan pada pos pengeluaran ${category}.`,
-      estimatedAmount > 200000
-        ? 'Nominal pengeluaran cukup signifikan untuk pos harian.'
-        : 'Nominal pengeluaran masih dalam batas wajar standar harian.',
-    ],
-    actionable_advice: [
-      'Pastikan mencatat pengeluaran ini pada rincian anggaran bulanan.',
-      'Bandingkan dengan alokasi sisa budget UKu untuk menjaga kesehatan kas.',
-    ],
+    insights,
+    actionable_advice: actionableAdvice,
   };
 
   return JSON.stringify(result);
+}
+
+function formatRupiah(value: number): string {
+  return `Rp ${new Intl.NumberFormat('id-ID').format(Math.round(value))}`;
+}
+
+function extractRupiah(input: string, pattern: RegExp): number | null {
+  const match = input.match(pattern);
+  if (!match) return null;
+  const digits = match[1].replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const value = Number(digits);
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 /**

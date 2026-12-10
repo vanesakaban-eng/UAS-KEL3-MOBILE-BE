@@ -27,6 +27,10 @@ const authenticated = (
 
 router.post('/auth/register', register);
 router.post('/auth/login', login);
+// Versi khusus aplikasi mobile. Path ini sengaja dibedakan dari /auth/register
+// dan /auth/login milik web admin supaya alur OTP mobile tidak tertimpa.
+router.post('/auth/register-mobile', register);
+router.post('/auth/login-mobile', login);
 router.post('/auth/verify-email', verifyEmail);
 router.post('/auth/forgot-password', requestPasswordReset);
 router.post('/auth/reset-password', resetPassword);
