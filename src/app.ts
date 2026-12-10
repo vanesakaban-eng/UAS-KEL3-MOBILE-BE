@@ -75,10 +75,8 @@ app.use('/api/notifications', notificationRoutes);
 
 // Register Modular Routers (Sesuai Diagram Skema Single Backend)
 app.use('/api/categories', categoryRoutes);
-app.use('/api/ai', aiRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/users', userRoutes);
-app.use('/api/audit-logs', auditRoutes);
 
 // Mobile & Core Finansial Routes (Kompatibel penuh dengan Flutter App)
 app.use('/api', mobileRoutes);
