@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import nodemailer from 'nodemailer';
 import db from '../config/db';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
+import { logFeature } from '../utils/logFeature';
 
 const jwtSecret = () => process.env.JWT_SECRET || 'uku_secret_key_2026';
 
@@ -394,6 +395,7 @@ export async function saveBudget(req: AuthenticatedRequest, res: Response): Prom
          updated_at = CURRENT_TIMESTAMP`,
       [req.userId, month, amount],
     );
+    await logFeature(req.userId, 'budget', 'save');
     res.json({ message: 'Budget berhasil disimpan.', month: month.slice(0, 7), amount });
   } catch {
     res.status(500).json({ message: 'Budget gagal disimpan.' });
@@ -505,6 +507,7 @@ export async function createSaving(req: AuthenticatedRequest, res: Response): Pr
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [req.userId, name.trim(), target, note.trim(), category.trim()],
     );
+    await logFeature(req.userId, 'nabung', 'create');
     res.status(201).json({ message: 'Target tabungan berhasil dibuat.', id: rows[0].id });
   } catch {
     res.status(500).json({ message: 'Target tabungan gagal dibuat.' });
@@ -543,6 +546,7 @@ export async function addSavingDeposit(req: AuthenticatedRequest, res: Response)
       [req.userId, savingId, rows[0].category, amount, date, `Setoran tabungan · ${rows[0].name}`],
     );
     await connection.query('COMMIT');
+    await logFeature(req.userId, 'nabung', 'deposit');
     res.status(201).json({ message: 'Setoran berhasil ditambahkan.' });
   } catch {
     await connection.query('ROLLBACK');
