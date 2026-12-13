@@ -5,15 +5,81 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getFeatureUsageStats = void 0;
 const db_1 = __importDefault(require("../../mobile/config/db")); // sesuaikan path koneksi db ke db_uku
-const getFeatureUsageStats = async (_req, res) => {
+const DATE_COLUMNS = [
+    'created_at',
+    'createdat',
+    'updated_at',
+    'tanggal',
+    'date',
+];
+const ALLOWED_TABLES = new Set([
+    'mobile_transactions',
+    'mobile_budgets',
+    'mobile_savings',
+]);
+async function detectDateColumn(table) {
     try {
-        const { rows: [expenseRow] } = await db_1.default.query('SELECT COUNT(*) AS total FROM mobile_transactions');
-        const { rows: [budgetRow] } = await db_1.default.query("SELECT COUNT(*) AS total FROM mobile_feature_logs WHERE feature = 'budget'");
-        const { rows: [savingRow] } = await db_1.default.query("SELECT COUNT(*) AS total FROM mobile_feature_logs WHERE feature = 'nabung'");
-        const expenseCount = Number(expenseRow?.total || 0);
-        const budgetCount = Number(budgetRow?.total || 0);
-        const savingCount = Number(savingRow?.total || 0);
-        // Contoh: rekap aktivitas merepresentasikan total aktivitas transaksi + tabungan
+        const { rows } = await db_1.default.query(`SELECT column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = $1`, [table]);
+        const existingCols = new Set((rows || []).map((r) => String(r.column_name || '').toLowerCase()));
+        for (const col of DATE_COLUMNS) {
+            if (existingCols.has(col.toLowerCase())) {
+                return col;
+            }
+        }
+        return null;
+    }
+    catch {
+        return null;
+    }
+}
+async function countTableRows(table, monthParam, dateParam, rangeParam) {
+    if (!ALLOWED_TABLES.has(table))
+        return 0;
+    const hasSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam);
+    const hasMonth = /^\d{4}-\d{2}$/.test(monthParam);
+    const dateCol = await detectDateColumn(table);
+    if (dateCol) {
+        try {
+            if (hasSpecificDate) {
+                const { rows } = await db_1.default.query(`SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE (${dateCol}::timestamptz AT TIME ZONE 'Asia/Jakarta')::date = $1::date`, [dateParam]);
+                return Number(rows?.[0]?.total || 0);
+            }
+            if (rangeParam === 'week') {
+                const { rows } = await db_1.default.query(`SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE ${dateCol}::timestamptz >= NOW() - INTERVAL '7 days'`);
+                return Number(rows?.[0]?.total || 0);
+            }
+            if (hasMonth) {
+                const { rows } = await db_1.default.query(`SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE to_char((${dateCol}::timestamptz AT TIME ZONE 'Asia/Jakarta'), 'YYYY-MM') = $1`, [monthParam]);
+                return Number(rows?.[0]?.total || 0);
+            }
+        }
+        catch {
+            // Fallback bila cast timestamptz gagal pada format tertentu
+        }
+    }
+    const { rows } = await db_1.default.query(`SELECT COUNT(*) AS total FROM ${table}`);
+    return Number(rows?.[0]?.total || 0);
+}
+const getFeatureUsageStats = async (req, res) => {
+    try {
+        res.setHeader('Cache-Control', 'no-store');
+        const monthParam = String(req.query.month || '').trim();
+        const dateParam = String(req.query.date || '').trim();
+        const rangeParam = req.query.range === 'week' ? 'week' : 'month';
+        const statusParam = String(req.query.status || 'ALL').trim();
+        const [expenseCount, budgetCount, savingCount] = await Promise.all([
+            countTableRows('mobile_transactions', monthParam, dateParam, rangeParam),
+            countTableRows('mobile_budgets', monthParam, dateParam, rangeParam),
+            countTableRows('mobile_savings', monthParam, dateParam, rangeParam),
+        ]);
         const recapCount = expenseCount + savingCount;
         const rawFeatures = [
             {
@@ -53,7 +119,11 @@ const getFeatureUsageStats = async (_req, res) => {
                 iconBg: 'bg-emerald-50 text-emerald-600',
             },
         ];
-        const totalUsage = rawFeatures.reduce((acc, item) => acc + item.count, 0);
+        const totalActivities = rawFeatures.reduce((acc, item) => acc + item.count, 0);
+        const topFeature = [...rawFeatures].sort((a, b) => b.count - a.count)[0];
+        const topFeatureNote = totalActivities > 0 && topFeature
+            ? `${topFeature.name} menyumbang volume interaksi tertinggi (${topFeature.count} aktivitas)`
+            : 'Belum ada aktivitas fitur yang dimulai.';
         const barChart = rawFeatures.map(({ name, count, color }) => ({
             name,
             count,
@@ -61,10 +131,10 @@ const getFeatureUsageStats = async (_req, res) => {
         }));
         const pieChart = rawFeatures.map(({ name, count, color }) => ({
             name,
-            percentage: totalUsage > 0 ? Math.round((count / totalUsage) * 100) : 0,
+            percentage: totalActivities > 0 ? Math.round((count / totalActivities) * 100) : 0,
             color,
         }));
-        const details = rawFeatures.map((item) => ({
+        const allDetails = rawFeatures.map((item) => ({
             id: item.id,
             name: item.name,
             desc: item.desc,
@@ -76,11 +146,21 @@ const getFeatureUsageStats = async (_req, res) => {
                 ? 'bg-emerald-50 text-emerald-600'
                 : 'bg-slate-100 text-slate-600',
         }));
+        const details = statusParam &&
+            statusParam.toUpperCase() !== 'ALL' &&
+            statusParam.toLowerCase() !== 'semua'
+            ? allDetails.filter((d) => d.status.toLowerCase() === statusParam.toLowerCase())
+            : allDetails;
         return res.status(200).json({
             success: true,
             message: 'Berhasil mengambil data statistik penggunaan fitur',
             data: {
-                totalUsage,
+                month: monthParam,
+                date: dateParam,
+                range: rangeParam,
+                totalActivities,
+                totalUsage: totalActivities,
+                topFeatureNote,
                 barChart,
                 pieChart,
                 details,

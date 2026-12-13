@@ -33,6 +33,15 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    // Pendaftaran hanya menerima email @gmail.com.
+    const emailDomain = String(email).trim().toLowerCase().split('@').pop() || '';
+    if (emailDomain !== 'gmail.com') {
+      res.status(400).json({
+        message: 'Pendaftaran hanya menerima email @gmail.com. Contoh: nama@gmail.com.',
+      });
+      return;
+    }
+
     // Cek apakah email sudah terdaftar
     const { rows: existingUsers } = await db.query(
       'SELECT id FROM users WHERE email = $1',

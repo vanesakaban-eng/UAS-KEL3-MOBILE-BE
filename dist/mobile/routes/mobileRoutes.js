@@ -9,7 +9,10 @@ const authenticated = (handler) => (req, res, next) => {
 };
 router.post('/auth/register', mobileController_1.register);
 router.post('/auth/login', mobileController_1.login);
-router.post('/auth/verify-email', mobileController_1.verifyEmail);
+// Versi khusus aplikasi mobile. Path ini sengaja dibedakan dari /auth/register
+// dan /auth/login milik web admin.
+router.post('/auth/register-mobile', mobileController_1.register);
+router.post('/auth/login-mobile', mobileController_1.login);
 router.post('/auth/forgot-password', mobileController_1.requestPasswordReset);
 router.post('/auth/reset-password', mobileController_1.resetPassword);
 router.post('/auth/logout', (_req, res) => res.json({ message: 'Logout berhasil.' }));

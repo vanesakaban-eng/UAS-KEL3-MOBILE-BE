@@ -5,7 +5,6 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.register = register;
 exports.login = login;
-exports.verifyEmail = verifyEmail;
 exports.getProfile = getProfile;
 exports.updateProfile = updateProfile;
 exports.getBudget = getBudget;
@@ -23,7 +22,112 @@ const node_crypto_1 = require("node:crypto");
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const db_1 = __importDefault(require("../config/db"));
+const logFeature_1 = require("../utils/logFeature");
 const jwtSecret = () => process.env.JWT_SECRET || 'uku_secret_key_2026';
+/** App Password Gmail selalu 16 karakter; spasi dari tampilan Google dibuang. */
+function smtpPassword() {
+    return (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+}
+/**
+ * Periksa konfigurasi SMTP sebelum menyentuh database, supaya pengguna
+ * mendapat pesan yang jelas, bukan "gagal diproses" yang membingungkan.
+ */
+function smtpConfigProblem() {
+    const host = (process.env.SMTP_HOST || '').trim();
+    const user = (process.env.SMTP_USER || '').trim();
+    const pass = smtpPassword();
+    if (!host || !user || !pass) {
+        return {
+            status: 503,
+            code: 'MAIL_NOT_CONFIGURED',
+            message: 'Layanan email server belum dikonfigurasi. Isi SMTP_USER dan SMTP_PASS di backend/.env.',
+        };
+    }
+    if (pass.length !== 16 && /gmail/i.test(host)) {
+        return {
+            status: 503,
+            code: 'MAIL_BAD_APP_PASSWORD',
+            message: `App Password Gmail harus 16 karakter, tetapi yang tersimpan ${pass.length} karakter. Buat App Password baru di myaccount.google.com/apppasswords lalu perbarui SMTP_PASS.`,
+        };
+    }
+    return null;
+}
+/**
+ * Mode demo: kode OTP tidak dikirim lewat email, tetapi dikembalikan ke
+ * aplikasi agar bisa ditampilkan ke pengguna. Berguna saat SMTP belum siap
+ * atau untuk demo UTS tanpa harus menunggu email masuk.
+ * Aktifkan dengan OTP_DEMO_MODE=true.
+ */
+function otpDemoMode() {
+    return /^(1|true|yes|on)$/i.test((process.env.OTP_DEMO_MODE || '').trim());
+}
+function createMailTransport() {
+    const port = Number(process.env.SMTP_PORT) || 587;
+    return nodemailer_1.default.createTransport({
+        host: (process.env.SMTP_HOST || '').trim(),
+        port,
+        secure: process.env.SMTP_SECURE === 'true' || port === 465,
+        auth: { user: (process.env.SMTP_USER || '').trim(), pass: smtpPassword() },
+    });
+}
+/** Email reset kata sandi dengan tampilan rapi seperti email layanan besar. */
+function resetPasswordEmailHtml(code) {
+    return `<!doctype html>
+<html><body style="margin:0;padding:0;background:#f6f7fb;font-family:Arial,Helvetica,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px;">
+    <tr><td align="center">
+      <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:16px;padding:32px;">
+        <tr><td align="center" style="font-size:20px;font-weight:bold;color:#FAAE36;padding-bottom:8px;">UKu</td></tr>
+        <tr><td align="center" style="font-size:16px;font-weight:bold;color:#1f2937;padding-bottom:8px;">Reset Kata Sandi</td></tr>
+        <tr><td align="center" style="font-size:13px;color:#6b7280;line-height:20px;padding-bottom:20px;">
+          Masukkan kode berikut di aplikasi UKu untuk membuat kata sandi baru.
+        </td></tr>
+        <tr><td align="center" style="padding-bottom:20px;">
+          <div style="display:inline-block;padding:14px 24px;border-radius:12px;background:#FFF4E5;color:#B45309;font-size:30px;font-weight:bold;letter-spacing:8px;">${code}</div>
+        </td></tr>
+        <tr><td align="center" style="font-size:12px;color:#6b7280;line-height:18px;padding-bottom:8px;">
+          Kode berlaku selama <b>10 menit</b>. Jangan bagikan kode ini kepada siapa pun.
+        </td></tr>
+        <tr><td align="center" style="font-size:12px;color:#9ca3af;line-height:18px;">
+          Jika kamu tidak meminta reset kata sandi, abaikan email ini. Akunmu tetap aman.
+        </td></tr>
+      </table>
+      <div style="max-width:480px;padding-top:16px;font-size:11px;color:#9ca3af;text-align:center;">
+        Email otomatis dari aplikasi UKu. Mohon tidak membalas email ini.
+      </div>
+    </td></tr>
+  </table>
+</body></html>`;
+}
+function describeMailFailure(error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (/535|BadCredentials|Username and Password not accepted/i.test(text)) {
+        return {
+            status: 502,
+            code: 'MAIL_AUTH_FAILED',
+            message: 'Gmail menolak login server. Buat App Password baru 16 karakter, perbarui SMTP_PASS, lalu restart backend.',
+        };
+    }
+    if (/534|Please log in with your web browser/i.test(text)) {
+        return {
+            status: 502,
+            code: 'MAIL_WEB_LOGIN_REQUIRED',
+            message: `Google meminta akun pengirim (${(process.env.SMTP_USER || 'akun Gmail').trim()}) login lewat browser dulu. Buka Gmail di browser, selesaikan verifikasi, lalu buat App Password 16 karakter.`,
+        };
+    }
+    if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ESOCKET/i.test(text)) {
+        return {
+            status: 502,
+            code: 'MAIL_UNREACHABLE',
+            message: 'Server tidak dapat menghubungi Gmail. Periksa koneksi internet server.',
+        };
+    }
+    return {
+        status: 502,
+        code: 'MAIL_SEND_FAILED',
+        message: 'Email gagal dikirim. Periksa konfigurasi SMTP di backend.',
+    };
+}
 function monthStart(value) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}$/.test(value))
         return null;
@@ -60,9 +164,16 @@ async function register(req, res) {
         res.status(400).json({ message: 'Nama, email, password minimal 8 karakter, dan nomor telepon yang valid diperlukan.' });
         return;
     }
-    const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env;
-    if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
-        res.status(503).json({ message: 'Verifikasi email belum dikonfigurasi di server.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        res.status(400).json({ message: 'Format email tidak valid. Contoh: nama@gmail.com.' });
+        return;
+    }
+    // Pendaftaran hanya menerima email @gmail.com.
+    const emailDomain = email.trim().toLowerCase().split('@').pop() || '';
+    if (emailDomain !== 'gmail.com') {
+        res.status(400).json({
+            message: 'Pendaftaran hanya menerima email @gmail.com. Contoh: nama@gmail.com.',
+        });
         return;
     }
     try {
@@ -71,51 +182,21 @@ async function register(req, res) {
             res.status(409).json({ message: 'Email sudah terdaftar.' });
             return;
         }
-        const { rows: recent } = await db_1.default.query(`SELECT email FROM mobile_pending_registrations
-       WHERE email = $1 AND created_at > NOW() - INTERVAL '60 seconds'`, [email.trim()]);
-        if (recent.length > 0) {
-            res.status(429).json({ message: 'Kode verifikasi baru saja dikirim. Periksa email Anda.' });
-            return;
-        }
-        const code = String((0, node_crypto_1.randomInt)(100000, 1000000));
-        const codeHash = (0, node_crypto_1.createHash)('sha256').update(code).digest('hex');
         const passwordHash = await bcryptjs_1.default.hash(password, 10);
-        await db_1.default.query(`INSERT INTO mobile_pending_registrations
-       (email, nama, whatsapp, password_hash, code_hash, expires_at, attempts)
-       VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '10 minutes', 0)
-       ON CONFLICT (email) DO UPDATE SET
-         nama = EXCLUDED.nama,
-         whatsapp = EXCLUDED.whatsapp,
-         password_hash = EXCLUDED.password_hash,
-         code_hash = EXCLUDED.code_hash,
-         expires_at = EXCLUDED.expires_at,
-         attempts = 0,
-         created_at = CURRENT_TIMESTAMP`, [email.trim(), nama.trim(), whatsapp.trim(), passwordHash, codeHash]);
-        const smtpPort = Number(process.env.SMTP_PORT) || 587;
-        const transporter = nodemailer_1.default.createTransport({
-            host: SMTP_HOST,
-            port: smtpPort,
-            secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465,
-            auth: { user: SMTP_USER, pass: SMTP_PASS },
-        });
-        try {
-            await transporter.sendMail({
-                from: process.env.SMTP_FROM || SMTP_USER,
-                to: email.trim(),
-                subject: 'Verifikasi Email UKu',
-                text: `Kode verifikasi email Anda: ${code}. Kode berlaku selama 10 menit.`,
-            });
-        }
-        catch (error) {
-            await db_1.default.query('DELETE FROM mobile_pending_registrations WHERE email = $1', [email.trim()]);
-            throw error;
-        }
-        res.status(202).json({
-            message: 'Kode verifikasi dikirim. Periksa email Anda, lalu kembali ke Login untuk verifikasi.',
-            email: email.trim(),
+        const { rows } = await db_1.default.query(`INSERT INTO users (nama, email, whatsapp, password, role)
+       VALUES ($1, $2, $3, $4, 'User')
+       RETURNING id, nama, email, whatsapp, role`, [nama.trim(), email.trim(), whatsapp.trim(), passwordHash]);
+        res.status(201).json({
+            message: 'Registrasi berhasil. Silakan login.',
+            user: userResponse(rows[0]),
         });
     }
-    catch {
+    catch (error) {
+        const errCode = error.code;
+        if (errCode === '23505' || errCode === 'ER_DUP_ENTRY') {
+            res.status(409).json({ message: 'Email sudah terdaftar.' });
+            return;
+        }
         res.status(500).json({ message: 'Registrasi gagal diproses.' });
     }
 }
@@ -129,14 +210,6 @@ async function login(req, res) {
         const { rows } = await db_1.default.query('SELECT id, nama, email, whatsapp, password, role FROM users WHERE email = $1 LIMIT 1', [email.trim()]);
         const user = rows[0];
         if (!user) {
-            const { rows: pending } = await db_1.default.query('SELECT password_hash FROM mobile_pending_registrations WHERE email = $1 LIMIT 1', [email.trim()]);
-            if (pending[0] && await bcryptjs_1.default.compare(password, pending[0].password_hash)) {
-                res.status(403).json({
-                    code: 'EMAIL_NOT_VERIFIED',
-                    message: 'Email belum diverifikasi. Masukkan kode yang dikirim ke email Anda.',
-                });
-                return;
-            }
             res.status(401).json({ message: 'Email atau password salah.' });
             return;
         }
@@ -149,59 +222,6 @@ async function login(req, res) {
     }
     catch {
         res.status(500).json({ message: 'Login gagal diproses.' });
-    }
-}
-async function verifyEmail(req, res) {
-    const { email, code } = req.body;
-    if (typeof email !== 'string' || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
-        res.status(400).json({ message: 'Email dan kode verifikasi 6 digit diperlukan.' });
-        return;
-    }
-    const connection = await db_1.default.connect();
-    let transactionStarted = false;
-    try {
-        await connection.query('BEGIN');
-        transactionStarted = true;
-        const { rows } = await connection.query(`SELECT email, nama, whatsapp, password_hash, code_hash, expires_at, attempts
-       FROM mobile_pending_registrations WHERE email = $1 FOR UPDATE`, [email.trim()]);
-        const pending = rows[0];
-        if (!pending || new Date(pending.expires_at).getTime() <= Date.now() ||
-            Number(pending.attempts) >= 5) {
-            await connection.query('ROLLBACK');
-            transactionStarted = false;
-            res.status(400).json({ message: 'Kode verifikasi tidak valid atau kedaluwarsa.' });
-            return;
-        }
-        const receivedHash = (0, node_crypto_1.createHash)('sha256').update(code).digest();
-        const savedHash = Buffer.from(pending.code_hash, 'hex');
-        if (receivedHash.length !== savedHash.length || !(0, node_crypto_1.timingSafeEqual)(receivedHash, savedHash)) {
-            await connection.query('UPDATE mobile_pending_registrations SET attempts = attempts + 1 WHERE email = $1', [email.trim()]);
-            await connection.query('COMMIT');
-            transactionStarted = false;
-            res.status(400).json({ message: 'Kode verifikasi tidak valid atau kedaluwarsa.' });
-            return;
-        }
-        const { rows: insertedRows } = await connection.query('INSERT INTO users (nama, email, whatsapp, password, role) VALUES ($1, $2, $3, $4, $5) RETURNING id', [pending.nama, pending.email, pending.whatsapp, pending.password_hash, 'User']);
-        await connection.query('DELETE FROM mobile_pending_registrations WHERE email = $1', [email.trim()]);
-        await connection.query('COMMIT');
-        transactionStarted = false;
-        res.json({
-            message: 'Email berhasil diverifikasi. Silakan login.',
-            user: { id: insertedRows[0].id, name: pending.nama, email: pending.email },
-        });
-    }
-    catch (error) {
-        if (transactionStarted)
-            await connection.query('ROLLBACK');
-        const errCode = error.code;
-        if (errCode === '23505' || errCode === 'ER_DUP_ENTRY') {
-            res.status(409).json({ message: 'Email sudah terdaftar.' });
-            return;
-        }
-        res.status(500).json({ message: 'Verifikasi email gagal diproses.' });
-    }
-    finally {
-        connection.release();
     }
 }
 async function getProfile(req, res) {
@@ -264,6 +284,7 @@ async function saveBudget(req, res) {
        ON CONFLICT (user_id, month_start) DO UPDATE SET
          amount = EXCLUDED.amount,
          updated_at = CURRENT_TIMESTAMP`, [req.userId, month, amount]);
+        await (0, logFeature_1.logFeature)(req.userId, 'budget', 'save');
         res.json({ message: 'Budget berhasil disimpan.', month: month.slice(0, 7), amount });
     }
     catch {
@@ -363,6 +384,7 @@ async function createSaving(req, res) {
     try {
         const { rows } = await db_1.default.query(`INSERT INTO mobile_savings (user_id, name, target_amount, note, category)
        VALUES ($1, $2, $3, $4, $5) RETURNING id`, [req.userId, name.trim(), target, note.trim(), category.trim()]);
+        await (0, logFeature_1.logFeature)(req.userId, 'nabung', 'create');
         res.status(201).json({ message: 'Target tabungan berhasil dibuat.', id: rows[0].id });
     }
     catch {
@@ -391,6 +413,7 @@ async function addSavingDeposit(req, res) {
        (user_id, saving_id, transaction_type, category, amount, transaction_date, purpose, method)
        VALUES ($1, $2, 'saving', $3, $4, $5, $6, '')`, [req.userId, savingId, rows[0].category, amount, date, `Setoran tabungan · ${rows[0].name}`]);
         await connection.query('COMMIT');
+        await (0, logFeature_1.logFeature)(req.userId, 'nabung', 'deposit');
         res.status(201).json({ message: 'Setoran berhasil ditambahkan.' });
     }
     catch {
@@ -439,13 +462,15 @@ async function getDashboard(req, res) {
 }
 async function requestPasswordReset(req, res) {
     const email = req.body.email;
-    if (typeof email !== 'string' || !email.includes('@')) {
-        res.status(400).json({ message: 'Masukkan alamat email yang valid.' });
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        res.status(400).json({ message: 'Masukkan alamat email yang valid. Contoh: nama@gmail.com.' });
         return;
     }
-    const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env;
-    if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
-        res.status(503).json({ message: 'Layanan email belum dikonfigurasi.' });
+    // Mode demo tidak butuh SMTP: kode reset dikembalikan ke aplikasi.
+    const demoMode = otpDemoMode();
+    const configProblem = smtpConfigProblem();
+    if (configProblem && !demoMode) {
+        res.status(configProblem.status).json({ code: configProblem.code, message: configProblem.message });
         return;
     }
     try {
@@ -457,7 +482,7 @@ async function requestPasswordReset(req, res) {
         const user = users[0];
         const { rows: recentRequests } = await db_1.default.query(`SELECT user_id FROM mobile_password_resets
        WHERE user_id = $1 AND created_at > NOW() - INTERVAL '60 seconds'`, [user.id]);
-        if (recentRequests.length > 0) {
+        if (recentRequests.length > 0 && !demoMode) {
             res.json({ message: 'Jika email terdaftar, kode reset akan dikirim.' });
             return;
         }
@@ -470,26 +495,31 @@ async function requestPasswordReset(req, res) {
          expires_at = EXCLUDED.expires_at,
          attempts = 0,
          created_at = CURRENT_TIMESTAMP`, [user.id, codeHash]);
-        const port = Number(process.env.SMTP_PORT) || 587;
-        const transporter = nodemailer_1.default.createTransport({
-            host: SMTP_HOST,
-            port,
-            secure: process.env.SMTP_SECURE === 'true' || port === 465,
-            auth: { user: SMTP_USER, pass: SMTP_PASS },
+        if (!demoMode) {
+            const transporter = createMailTransport();
+            try {
+                await transporter.sendMail({
+                    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+                    to: user.email,
+                    subject: 'Kode Reset Password UKu',
+                    text: `Kode reset password Anda: ${code}. Kode berlaku selama 10 menit. Jika Anda tidak meminta reset, abaikan email ini.`,
+                    html: resetPasswordEmailHtml(code),
+                });
+            }
+            catch (error) {
+                await db_1.default.query('DELETE FROM mobile_password_resets WHERE user_id = $1', [user.id]);
+                const problem = describeMailFailure(error);
+                res.status(problem.status).json({ code: problem.code, message: problem.message });
+                return;
+            }
+            res.json({ message: 'Jika email terdaftar, kode reset akan dikirim.' });
+            return;
+        }
+        console.log(`[OTP DEMO] Kode reset ${user.email}: ${code}`);
+        res.json({
+            message: 'Mode demo: kode reset password ditampilkan langsung di aplikasi.',
+            demoCode: code,
         });
-        try {
-            await transporter.sendMail({
-                from: process.env.SMTP_FROM || SMTP_USER,
-                to: user.email,
-                subject: 'Kode Reset Password UKu',
-                text: `Kode reset password Anda: ${code}. Kode berlaku selama 10 menit. Jika Anda tidak meminta reset, abaikan email ini.`,
-            });
-        }
-        catch (error) {
-            await db_1.default.query('DELETE FROM mobile_password_resets WHERE user_id = $1', [user.id]);
-            throw error;
-        }
-        res.json({ message: 'Jika email terdaftar, kode reset akan dikirim.' });
     }
     catch {
         res.status(502).json({ message: 'Kode reset gagal dikirim. Periksa konfigurasi email server.' });
@@ -508,12 +538,12 @@ async function resetPassword(req, res) {
     try {
         await connection.query('BEGIN');
         transactionStarted = true;
-        const { rows } = await connection.query(`SELECT r.user_id, r.code_hash, r.expires_at, r.attempts
+        const { rows } = await connection.query(`SELECT r.user_id, r.code_hash, r.attempts,
+              (r.expires_at <= NOW()) AS expired
        FROM mobile_password_resets r JOIN users u ON u.id = r.user_id
        WHERE u.email = $1 FOR UPDATE`, [email.trim()]);
         const reset = rows[0];
-        if (!reset || new Date(reset.expires_at).getTime() <= Date.now() ||
-            Number(reset.attempts) >= 5) {
+        if (!reset || reset.expired || Number(reset.attempts) >= 5) {
             await connection.query('ROLLBACK');
             transactionStarted = false;
             res.status(400).json({ message: 'Kode reset tidak valid atau kedaluwarsa.' });

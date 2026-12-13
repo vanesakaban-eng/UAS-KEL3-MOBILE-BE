@@ -161,10 +161,7 @@ router.patch('/:id/status', async (req, res) => {
             ? requestedStatus
             : 'Nonaktif';
         try {
-            await db_1.default.query('UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
-                nextStatus,
-                id,
-            ]);
+            await db_1.default.query('UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [nextStatus, id]);
         }
         catch {
             // Abaikan jika kolom status belum ada di tabel users
@@ -183,6 +180,44 @@ router.patch('/:id/status', async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Gagal memperbarui status pengguna',
+        });
+    }
+});
+// DELETE /api/users/web/:id
+router.delete('/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { rows } = await db_1.default.query('SELECT id FROM users WHERE id = $1 LIMIT 1', [id]);
+        if (!Array.isArray(rows) || rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Pengguna tidak ditemukan',
+            });
+        }
+        const { rowCount } = await db_1.default.query('DELETE FROM users WHERE id = $1', [id]);
+        if (!rowCount) {
+            return res.status(404).json({
+                success: false,
+                message: 'Pengguna tidak ditemukan',
+            });
+        }
+        return res.status(200).json({
+            success: true,
+            message: 'Pengguna berhasil dihapus',
+            data: { id },
+        });
+    }
+    catch (error) {
+        console.error('Error DELETE /api/users/web/:id:', error);
+        if (error?.code === '23503') {
+            return res.status(409).json({
+                success: false,
+                message: 'Pengguna tidak dapat dihapus karena masih memiliki data terkait.',
+            });
+        }
+        return res.status(500).json({
+            success: false,
+            message: 'Gagal menghapus pengguna',
         });
     }
 });
