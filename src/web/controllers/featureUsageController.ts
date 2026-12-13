@@ -1,7 +1,43 @@
 import { Request, Response } from 'express';
 import db from '../../mobile/config/db'; // sesuaikan path koneksi db ke db_uku
 
-const DATE_COLUMNS = ['created_at', 'createdat', 'tanggal', 'date'];
+const DATE_COLUMNS = [
+  'created_at',
+  'createdat',
+  'updated_at',
+  'tanggal',
+  'date',
+];
+
+const ALLOWED_TABLES = new Set([
+  'mobile_transactions',
+  'mobile_budgets',
+  'mobile_savings',
+]);
+
+async function detectDateColumn(table: string): Promise<string | null> {
+  try {
+    const { rows } = await db.query(
+      `SELECT column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = $1`,
+      [table]
+    );
+    const existingCols = new Set(
+      (rows || []).map((r: { column_name?: string }) =>
+        String(r.column_name || '').toLowerCase()
+      )
+    );
+    for (const col of DATE_COLUMNS) {
+      if (existingCols.has(col.toLowerCase())) {
+        return col;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 async function countTableRows(
   table: string,
@@ -9,13 +45,19 @@ async function countTableRows(
   dateParam: string,
   rangeParam: 'month' | 'week'
 ): Promise<number> {
-  const hasSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam);
+  if (!ALLOWED_TABLES.has(table)) return 0;
 
-  for (const col of DATE_COLUMNS) {
+  const hasSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam);
+  const hasMonth = /^\d{4}-\d{2}$/.test(monthParam);
+  const dateCol = await detectDateColumn(table);
+
+  if (dateCol) {
     try {
       if (hasSpecificDate) {
         const { rows } = await db.query(
-          `SELECT COUNT(*) AS total FROM ${table} WHERE to_char(${col}, 'YYYY-MM-DD') = $1`,
+          `SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE (${dateCol}::timestamptz AT TIME ZONE 'Asia/Jakarta')::date = $1::date`,
           [dateParam]
         );
         return Number(rows?.[0]?.total || 0);
@@ -23,23 +65,24 @@ async function countTableRows(
 
       if (rangeParam === 'week') {
         const { rows } = await db.query(
-          `SELECT COUNT(*) AS total FROM ${table} WHERE ${col} >= NOW() - INTERVAL '7 days'`
+          `SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE ${dateCol}::timestamptz >= NOW() - INTERVAL '7 days'`
         );
         return Number(rows?.[0]?.total || 0);
       }
 
-      if (/^\d{4}-\d{2}$/.test(monthParam)) {
+      if (hasMonth) {
         const { rows } = await db.query(
-          `SELECT COUNT(*) AS total FROM ${table} WHERE to_char(${col}, 'YYYY-MM') = $1`,
+          `SELECT COUNT(*) AS total
+           FROM ${table}
+           WHERE to_char((${dateCol}::timestamptz AT TIME ZONE 'Asia/Jakarta'), 'YYYY-MM') = $1`,
           [monthParam]
         );
         return Number(rows?.[0]?.total || 0);
       }
-
-      const { rows } = await db.query(`SELECT COUNT(*) AS total FROM ${table}`);
-      return Number(rows?.[0]?.total || 0);
     } catch {
-      // Coba nama kolom tanggal berikutnya bila kolom ini tidak ada di tabel
+      // Fallback bila cast timestamptz gagal pada format tertentu
     }
   }
 
@@ -49,32 +92,20 @@ async function countTableRows(
 
 export const getFeatureUsageStats = async (req: Request, res: Response) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
+
     const monthParam = String(req.query.month || '').trim();
     const dateParam = String(req.query.date || '').trim();
     const rangeParam: 'month' | 'week' =
       req.query.range === 'week' ? 'week' : 'month';
     const statusParam = String(req.query.status || 'ALL').trim();
 
-    const expenseCount = await countTableRows(
-      'mobile_transactions',
-      monthParam,
-      dateParam,
-      rangeParam
-    );
-    const budgetCount = await countTableRows(
-      'mobile_budgets',
-      monthParam,
-      dateParam,
-      rangeParam
-    );
-    const savingCount = await countTableRows(
-      'mobile_savings',
-      monthParam,
-      dateParam,
-      rangeParam
-    );
+    const [expenseCount, budgetCount, savingCount] = await Promise.all([
+      countTableRows('mobile_transactions', monthParam, dateParam, rangeParam),
+      countTableRows('mobile_budgets', monthParam, dateParam, rangeParam),
+      countTableRows('mobile_savings', monthParam, dateParam, rangeParam),
+    ]);
 
-    // Rekap aktivitas merepresentasikan total aktivitas transaksi + tabungan
     const recapCount = expenseCount + savingCount;
 
     const rawFeatures = [
