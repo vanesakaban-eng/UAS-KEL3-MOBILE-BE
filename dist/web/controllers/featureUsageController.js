@@ -8,8 +8,8 @@ const db_1 = __importDefault(require("../../mobile/config/db")); // sesuaikan pa
 const getFeatureUsageStats = async (_req, res) => {
     try {
         const { rows: [expenseRow] } = await db_1.default.query('SELECT COUNT(*) AS total FROM mobile_transactions');
-        const { rows: [budgetRow] } = await db_1.default.query('SELECT COUNT(*) AS total FROM mobile_budgets');
-        const { rows: [savingRow] } = await db_1.default.query('SELECT COUNT(*) AS total FROM mobile_savings');
+        const { rows: [budgetRow] } = await db_1.default.query("SELECT COUNT(*) AS total FROM mobile_feature_logs WHERE feature = 'budget'");
+        const { rows: [savingRow] } = await db_1.default.query("SELECT COUNT(*) AS total FROM mobile_feature_logs WHERE feature = 'nabung'");
         const expenseCount = Number(expenseRow?.total || 0);
         const budgetCount = Number(budgetRow?.total || 0);
         const savingCount = Number(savingRow?.total || 0);
