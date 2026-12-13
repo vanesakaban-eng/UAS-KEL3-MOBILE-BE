@@ -14,7 +14,6 @@ import {
   resetPassword,
   saveBudget,
   updateProfile,
-  verifyEmail,
 } from '../controllers/mobileController';
 import { AuthenticatedRequest, requireAuth } from '../middleware/authMiddleware';
 
@@ -28,10 +27,9 @@ const authenticated = (
 router.post('/auth/register', register);
 router.post('/auth/login', login);
 // Versi khusus aplikasi mobile. Path ini sengaja dibedakan dari /auth/register
-// dan /auth/login milik web admin supaya alur OTP mobile tidak tertimpa.
+// dan /auth/login milik web admin.
 router.post('/auth/register-mobile', register);
 router.post('/auth/login-mobile', login);
-router.post('/auth/verify-email', verifyEmail);
 router.post('/auth/forgot-password', requestPasswordReset);
 router.post('/auth/reset-password', resetPassword);
 router.post('/auth/logout', (_req, res) => res.json({ message: 'Logout berhasil.' }));

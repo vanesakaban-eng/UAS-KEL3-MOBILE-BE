@@ -80,6 +80,21 @@ export function validateAiJson(rawResponse: string): AiFinancialOutput {
 
   const parsed = JSON.parse(cleaned);
 
+  // Normalisasi ringan: AI kadang mengembalikan huruf besar atau angka string.
+  if (typeof parsed.risk_level === 'string') {
+    parsed.risk_level = parsed.risk_level.toLowerCase();
+  }
+  if (typeof parsed.total_amount === 'string') {
+    const numeric = Number(String(parsed.total_amount).replace(/[^\d.-]/g, ''));
+    parsed.total_amount = Number.isFinite(numeric) ? numeric : 0;
+  }
+  if (typeof parsed.insights === 'string') {
+    parsed.insights = [parsed.insights];
+  }
+  if (typeof parsed.actionable_advice === 'string') {
+    parsed.actionable_advice = [parsed.actionable_advice];
+  }
+
   if (
     typeof parsed.summary !== 'string' ||
     typeof parsed.category_suggestion !== 'string' ||
@@ -137,13 +152,15 @@ export async function generateFinancialInsight(
   const fullPrompt = `${roleInstruction}\n\n${constraintInstruction}\n\n${outputSchemaInstruction}\n\nDATA INPUT PENGGUNA:\n"""\n${sanitizedInput}\n"""`;
 
   let aiRawOutput = '';
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
 
-  if (apiKey && apiKey.trim() !== '' && apiKey !== 'YOUR_GEMINI_API_KEY_HERE') {
+  if (apiKey && apiKey !== 'YOUR_GEMINI_API_KEY_HERE') {
     try {
-      // Panggilan resmi ke Gemini REST API (gemini-1.5-flash)
+      // Panggilan resmi ke Gemini REST API. Model bisa diganti lewat env
+      // GEMINI_MODEL agar tidak perlu ubah kode saat Google mengganti model.
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -169,6 +186,9 @@ export async function generateFinancialInsight(
 
       const resJson = (await response.json()) as any;
       aiRawOutput = resJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (!aiRawOutput) {
+        throw new Error('Gemini mengembalikan respons kosong.');
+      }
     } catch (apiErr) {
       console.warn('[Gemini API Fallback] Beralih ke intelligent internal fallback engine:', apiErr);
       aiRawOutput = generateFallbackJson(sanitizedInput);
@@ -178,8 +198,15 @@ export async function generateFinancialInsight(
     aiRawOutput = generateFallbackJson(sanitizedInput);
   }
 
-  // 4. Validasi Output JSON
-  const validatedData = validateAiJson(aiRawOutput);
+  // 4. Validasi Output JSON. Jika Gemini mengembalikan format yang tidak
+  //    sesuai, sistem tetap aman dengan beralih ke fallback engine.
+  let validatedData: AiFinancialOutput;
+  try {
+    validatedData = validateAiJson(aiRawOutput);
+  } catch (validationError) {
+    console.warn('[AI Validation Fallback]', validationError);
+    validatedData = validateAiJson(generateFallbackJson(sanitizedInput));
+  }
 
   // 5. Simpan Hasil AI ke Database PostgreSQL
   //    Disimpan sebagai 'pending' agar admin dapat memverifikasi hasil AI
