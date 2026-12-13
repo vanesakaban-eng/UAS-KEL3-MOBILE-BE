@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import { Router, Request, Response } from 'express';
 import db from '../../mobile/config/db';
 import { verifyToken } from '../middlewares/authMiddleware';
@@ -81,6 +82,78 @@ router.get('/', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error GET /api/users/web:', error);
     return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// POST /api/users/web
+router.post('/', async (req: Request, res: Response) => {
+  try {
+    const nama = String(req.body?.nama ?? req.body?.name ?? '').trim();
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const whatsapp = String(
+      req.body?.whatsapp ?? req.body?.phoneNumber ?? req.body?.no_wa ?? ''
+    ).trim();
+    const password = String(req.body?.password ?? '');
+
+    if (!nama || !email || password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nama lengkap, email, dan password minimal 8 karakter wajib diisi.',
+      });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Format email tidak valid.',
+      });
+    }
+
+    const { rows: existing } = await db.query(
+      'SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1',
+      [email]
+    );
+    if (existing.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email sudah terdaftar.',
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const { rows } = await db.query(
+      `INSERT INTO users (nama, email, whatsapp, password, role, status)
+       VALUES ($1, $2, $3, $4, 'user', 'Aktif')
+       RETURNING id, nama, email, whatsapp, role, status, created_at AS "createdAt"`,
+      [nama, email, whatsapp, passwordHash]
+    );
+
+    const created = rows[0];
+    return res.status(201).json({
+      success: true,
+      message: 'Pengguna berhasil ditambahkan',
+      data: {
+        id: created.id,
+        name: created.nama,
+        nama: created.nama,
+        email: created.email,
+        whatsapp: created.whatsapp || '-',
+        status: created.status || 'Aktif',
+        createdAt: created.createdAt,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error POST /api/users/web:', error);
+    if (error?.code === '23505') {
+      return res.status(409).json({
+        success: false,
+        message: 'Email sudah terdaftar.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Gagal menambahkan pengguna',
+    });
   }
 });
 
