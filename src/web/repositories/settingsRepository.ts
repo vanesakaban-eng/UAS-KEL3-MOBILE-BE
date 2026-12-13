@@ -270,4 +270,38 @@ export const settingsRepository = {
       terminatedAll: true,
     };
   },
+
+  // 11. Hapus akun admin berdasarkan ID (jaga minimal 1 admin tersisa)
+  deleteAdminById: async (id: number | string) => {
+    const { rows: admins } = await db.query(
+      `SELECT id FROM users WHERE LOWER(role) = 'admin'`
+    );
+
+    if (!Array.isArray(admins) || admins.length <= 1) {
+      return { status: 'MIN_ADMIN_REQUIRED' as const };
+    }
+
+    const { rows: targetRows } = await db.query(
+      `SELECT id FROM users WHERE id = $1 AND LOWER(role) = 'admin' LIMIT 1`,
+      [id]
+    );
+
+    if (!targetRows || targetRows.length === 0) {
+      return { status: 'NOT_FOUND' as const };
+    }
+
+    // Bersihkan sesi aktif admin tersebut bila ada
+    await db.query(`DELETE FROM user_sessions WHERE user_id = $1`, [id]);
+
+    const result = await db.query(
+      `DELETE FROM users WHERE id = $1 AND LOWER(role) = 'admin'`,
+      [id]
+    );
+
+    if (!result.rowCount) {
+      return { status: 'NOT_FOUND' as const };
+    }
+
+    return { status: 'DELETED' as const };
+  },
 };

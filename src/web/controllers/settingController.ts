@@ -175,7 +175,57 @@ export const createAdmin = async (req: any, res: Response) => {
   }
 };
 
-// 7. Mengambil daftar perangkat / sesi aktif milik admin yang sedang login
+// 7. Menghapus akun admin berdasarkan ID
+export const deleteAdmin = async (req: any, res: Response) => {
+  try {
+    const currentUserId = req.user?.id;
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json({ success: false, message: 'ID admin wajib disertakan' });
+    }
+
+    if (currentUserId && String(currentUserId) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Tidak dapat menghapus akun admin yang sedang digunakan',
+      });
+    }
+
+    const result = await settingsRepository.deleteAdminById(id);
+
+    if (result.status === 'MIN_ADMIN_REQUIRED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Minimal harus ada 1 akun admin tersisa',
+      });
+    }
+
+    if (result.status === 'NOT_FOUND') {
+      return res.status(404).json({
+        success: false,
+        message: 'Admin tidak ditemukan',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Admin berhasil dihapus',
+      data: { id },
+    });
+  } catch (error: any) {
+    console.error('Error deleteAdmin:', error);
+    if (error?.code === '23503') {
+      return res.status(409).json({
+        success: false,
+        message: 'Admin tidak dapat dihapus karena masih memiliki data terkait',
+      });
+    }
+    return res.status(500).json({ success: false, message: 'Gagal menghapus admin' });
+  }
+};
+
+// 8. Mengambil daftar perangkat / sesi aktif milik admin yang sedang login
 export const getSessions = async (req: any, res: Response) => {
   try {
     const userId = req.user?.id;
@@ -195,7 +245,7 @@ export const getSessions = async (req: any, res: Response) => {
   }
 };
 
-// 8. Mengakhiri satu sesi perangkat berdasarkan ID
+// 9. Mengakhiri satu sesi perangkat berdasarkan ID
 export const terminateSession = async (req: any, res: Response) => {
   try {
     const userId = req.user?.id;
@@ -221,7 +271,7 @@ export const terminateSession = async (req: any, res: Response) => {
   }
 };
 
-// 9. Mengakhiri seluruh sesi admin yang sedang login
+// 10. Mengakhiri seluruh sesi admin yang sedang login
 export const logoutAll = async (req: any, res: Response) => {
   try {
     const userId = req.user?.id;
