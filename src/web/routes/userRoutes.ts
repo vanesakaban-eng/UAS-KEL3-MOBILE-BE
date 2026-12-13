@@ -197,10 +197,10 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
         : 'Nonaktif';
 
     try {
-      await db.query('UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
-        nextStatus,
-        id,
-      ]);
+      await db.query(
+        'UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+        [nextStatus, id]
+      );
     } catch {
       // Abaikan jika kolom status belum ada di tabel users
     }
@@ -218,6 +218,56 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: 'Gagal memperbarui status pengguna',
+    });
+  }
+});
+
+// DELETE /api/users/web/:id
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const { rows } = await db.query(
+      'SELECT id FROM users WHERE id = $1 LIMIT 1',
+      [id]
+    );
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Pengguna tidak ditemukan',
+      });
+    }
+
+    const { rowCount } = await db.query(
+      'DELETE FROM users WHERE id = $1',
+      [id]
+    );
+
+    if (!rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: 'Pengguna tidak ditemukan',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Pengguna berhasil dihapus',
+      data: { id },
+    });
+  } catch (error: any) {
+    console.error('Error DELETE /api/users/web/:id:', error);
+    if (error?.code === '23503') {
+      return res.status(409).json({
+        success: false,
+        message:
+          'Pengguna tidak dapat dihapus karena masih memiliki data terkait.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Gagal menghapus pengguna',
     });
   }
 });
