@@ -6,6 +6,7 @@ import {
   getRolesAndAccess,
   updateAdminJabatan,
   createAdmin,
+  deleteAdmin,
   getSessions,
   terminateSession,
   logoutAll,
@@ -25,9 +26,10 @@ router.put('/password', verifyToken, requireAdmin, updatePassword);
 router.get('/roles', verifyToken, requireAdmin, getRolesAndAccess);
 router.get('/admins', verifyToken, requireAdmin, getRolesAndAccess);
 
-// Endpoint: Role & Akses (Edit jabatan & tambah admin ber-role tunggal 'Admin')
+// Endpoint: Role & Akses (Edit jabatan, tambah & hapus admin ber-role tunggal 'Admin')
 router.put('/admins/:id', verifyToken, requireAdmin, updateAdminJabatan);
 router.post('/admins', verifyToken, requireAdmin, createAdmin);
+router.delete('/admins/:id', verifyToken, requireAdmin, deleteAdmin);
 
 // Endpoint: Logout Sesi & Perangkat Aktif
 router.get('/sessions', verifyToken, requireAdmin, getSessions);
