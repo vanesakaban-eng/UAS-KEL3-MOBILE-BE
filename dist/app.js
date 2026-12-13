@@ -6,8 +6,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const cors_1 = __importDefault(require("cors"));
 const express_1 = __importDefault(require("express"));
 const db_1 = __importDefault(require("./mobile/config/db"));
-const aiRoutes_1 = __importDefault(require("./mobile/routes/aiRoutes"));
-const auditRoutes_1 = __importDefault(require("./mobile/routes/auditRoutes"));
 const categoryRoutes_1 = __importDefault(require("./mobile/routes/categoryRoutes"));
 const dashboardRoutes_1 = __importDefault(require("./mobile/routes/dashboardRoutes"));
 const mobileRoutes_1 = __importDefault(require("./mobile/routes/mobileRoutes"));
@@ -71,10 +69,8 @@ app.use('/api/feature-usage', featureUsageRoutes_1.default);
 app.use('/api/notifications', notificationRoutes_1.default);
 // Register Modular Routers (Sesuai Diagram Skema Single Backend)
 app.use('/api/categories', categoryRoutes_1.default);
-app.use('/api/ai', aiRoutes_1.default);
 app.use('/api/dashboard', dashboardRoutes_1.default);
 app.use('/api/users', userRoutes_1.default);
-app.use('/api/audit-logs', auditRoutes_1.default);
 // Mobile & Core Finansial Routes (Kompatibel penuh dengan Flutter App)
 app.use('/api', mobileRoutes_1.default);
 // Global Error Handler (HARUS di paling bawah)

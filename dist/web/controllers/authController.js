@@ -9,12 +9,16 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const db_1 = __importDefault(require("../config/db"));
 const jwt_1 = require("../config/jwt");
 const nodemailer_1 = __importDefault(require("nodemailer"));
-// Konfigurasi Nodemailer (opsional untuk fitur Lupa Sandi)
+// Konfigurasi Nodemailer (SMTP Gmail) — memakai variabel yang sama
+// dengan alur OTP mobile supaya cukup satu konfigurasi.
+const smtpPort = Number(process.env.SMTP_PORT) || 587;
 const transporter = nodemailer_1.default.createTransport({
-    service: 'gmail',
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    port: smtpPort,
+    secure: process.env.SMTP_SECURE === 'true' || smtpPort === 465,
     auth: {
-        user: process.env.EMAIL_USER || 'email-anda@gmail.com',
-        pass: process.env.EMAIL_PASS || 'password-aplikasi-gmail',
+        user: process.env.SMTP_USER || '',
+        pass: process.env.SMTP_PASS || '',
     },
 });
 // 1. REGISTER (Menyimpan data ke PostgreSQL)
@@ -23,9 +27,19 @@ const register = async (req, res) => {
         const nama = req.body.nama || req.body.name || req.body.username;
         const { email, password } = req.body;
         const whatsapp = req.body.whatsapp || req.body.phoneNumber || '';
-        const userRole = req.body.role || 'User';
+        // Pendaftaran lewat website admin selalu menghasilkan role admin.
+        // Role dari client sengaja diabaikan agar tidak bisa dimanipulasi.
+        const userRole = 'admin';
         if (!nama || !email || !password) {
             res.status(400).json({ message: 'Nama, email, dan password wajib diisi!' });
+            return;
+        }
+        // Pendaftaran hanya menerima email @gmail.com.
+        const emailDomain = String(email).trim().toLowerCase().split('@').pop() || '';
+        if (emailDomain !== 'gmail.com') {
+            res.status(400).json({
+                message: 'Pendaftaran hanya menerima email @gmail.com. Contoh: nama@gmail.com.',
+            });
             return;
         }
         // Cek apakah email sudah terdaftar
